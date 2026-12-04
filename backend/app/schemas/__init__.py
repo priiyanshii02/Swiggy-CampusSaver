@@ -1,0 +1,37 @@
+from app.schemas.campus import (
+    BookingCreate,
+    BookingResponse,
+    CampusEventCreate,
+    CampusEventResponse,
+    CampusEventStatusUpdate,
+    CampusEventUpdate,
+    FoodListingCreate,
+    FoodListingResponse,
+    FoodListingUpdate,
+    IssueReportCreate,
+    IssueReportResponse,
+    RestaurantProfileCreate,
+    RestaurantProfileResponse,
+    RestaurantQuotationCreate,
+    RestaurantQuotationResponse,
+)
+from app.schemas.student_booking import StudentBookingResponse
+
+__all__ = [
+    "BookingCreate",
+    "BookingResponse",
+    "CampusEventCreate",
+    "CampusEventResponse",
+    "CampusEventStatusUpdate",
+    "CampusEventUpdate",
+    "FoodListingCreate",
+    "FoodListingResponse",
+    "FoodListingUpdate",
+    "IssueReportCreate",
+    "IssueReportResponse",
+    "RestaurantProfileCreate",
+    "RestaurantProfileResponse",
+    "RestaurantQuotationCreate",
+    "RestaurantQuotationResponse",
+    "StudentBookingResponse",
+]

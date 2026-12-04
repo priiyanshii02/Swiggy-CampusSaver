@@ -8,6 +8,9 @@ ALGORITHM = "HS256"
 
 
 def create_access_token(data: dict, expires_delta=None):
+    if not SECRET_KEY:
+        raise RuntimeError("SECRET_KEY is not configured")
+
     to_encode = data.copy()
 
     if expires_delta:

@@ -1,4 +1,65 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL;
+const API_BASE_URL = (
+  import.meta.env.VITE_API_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
+
+const LISTINGS_URL = `${API_BASE_URL}/api/restaurant/listings`;
+const STUDENT_LISTINGS_URL = `${API_BASE_URL}/api/student/listings`;
+const STUDENT_BOOKINGS_URL = `${API_BASE_URL}/api/student/bookings`;
+const STUDENT_ORDERS_URL = `${API_BASE_URL}/api/student/orders`;
+const RESTAURANT_ORDERS_URL = `${API_BASE_URL}/api/restaurant/orders`;
+const RESTAURANT_INVENTORY_URL = `${API_BASE_URL}/api/restaurant/inventory`;
+const EVENTS_URL = `${API_BASE_URL}/api/events`;
+const QUOTATIONS_URL = `${API_BASE_URL}/api/quotations`;
+const QUOTATION_REQUESTS_URL = `${API_BASE_URL}/api/quotation-requests`;
+const RESTAURANT_QUOTATION_REQUESTS_URL =
+  `${API_BASE_URL}/api/restaurant/quotation-requests`;
+const RESTAURANT_QUOTATIONS_URL = `${API_BASE_URL}/api/restaurant/quotations`;
+const EVENT_ORDERS_URL = `${API_BASE_URL}/api/event-orders`;
+
+const getErrorMessage = (payload, fallback) => {
+  const detail = payload?.detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => {
+        const location = Array.isArray(item.loc) ? item.loc.slice(1).join(".") : "";
+        return location ? `${location}: ${item.msg}` : item.msg;
+      })
+      .join("; ");
+  }
+  if (detail && typeof detail === "object" && detail.message) {
+    const fields = Array.isArray(detail.fields) ? detail.fields.join(", ") : "";
+    return fields ? `${detail.message}: ${fields}` : detail.message;
+  }
+  return fallback;
+};
+
+const request = async (url, options = {}, authenticated = true) => {
+  const headers = new Headers(options.headers || {});
+  if (options.body !== undefined) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  if (authenticated) {
+    const token = localStorage.getItem("access_token");
+    if (!token) throw new Error("Please log in to continue.");
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  const response = await fetch(url, { ...options, headers });
+  if (response.status === 204) return null;
+
+  const contentType = response.headers.get("content-type") || "";
+  const payload = contentType.includes("application/json")
+    ? await response.json()
+    : null;
+
+  if (!response.ok) {
+    throw new Error(getErrorMessage(payload, "Request failed. Please try again."));
+  }
+
+  return payload;
+};
 
 export const checkBackendHealth = async () => {
   const response = await fetch(`${API_BASE_URL}/health`);
@@ -11,22 +72,329 @@ export const checkBackendHealth = async () => {
 };
 
 export const loginUser = async (email, password) => {
-  const response = await fetch(`${API_BASE_URL}/auth/login`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
+  return request(
+    `${API_BASE_URL}/auth/login`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        email,
+        password,
+      }),
     },
+    false,
+  );
+};
+
+export const getRestaurantListings = (listingStatus = "all") =>
+  request(
+    `${LISTINGS_URL}?listing_status=${encodeURIComponent(listingStatus)}`,
+  );
+
+export const getRestaurantListing = (listingId) =>
+  request(`${LISTINGS_URL}/${encodeURIComponent(listingId)}`);
+
+export const createRestaurantListing = (listing) =>
+  request(LISTINGS_URL, {
+    method: "POST",
+    body: JSON.stringify(listing),
+  });
+
+export const updateRestaurantListing = (listingId, listing) =>
+  request(`${LISTINGS_URL}/${encodeURIComponent(listingId)}`, {
+    method: "PUT",
+    body: JSON.stringify(listing),
+  });
+
+export const publishRestaurantListing = (listingId) =>
+  request(`${LISTINGS_URL}/${encodeURIComponent(listingId)}/publish`, {
+    method: "PATCH",
+  });
+
+export const pauseRestaurantListing = (listingId) =>
+  request(`${LISTINGS_URL}/${encodeURIComponent(listingId)}/pause`, {
+    method: "PATCH",
+  });
+
+export const resumeRestaurantListing = (listingId) =>
+  request(`${LISTINGS_URL}/${encodeURIComponent(listingId)}/resume`, {
+    method: "PATCH",
+  });
+
+export const removeRestaurantListing = (listingId) =>
+  request(`${LISTINGS_URL}/${encodeURIComponent(listingId)}`, {
+    method: "DELETE",
+  });
+
+export const getStudentListings = (filters = {}, signal) => {
+  const searchParams = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") {
+      searchParams.set(key, String(value));
+    }
+  });
+  const query = searchParams.toString();
+  const url = query
+    ? `${STUDENT_LISTINGS_URL}?${query}`
+    : STUDENT_LISTINGS_URL;
+  return request(url, { signal });
+};
+
+export const getStudentListing = (listingId, signal) =>
+  request(
+    `${STUDENT_LISTINGS_URL}/${encodeURIComponent(listingId)}`,
+    { signal },
+  );
+
+export const getStudentCategories = (signal) =>
+  request(`${API_BASE_URL}/api/student/categories`, { signal });
+
+export const createStudentBooking = (booking) =>
+  request(STUDENT_BOOKINGS_URL, {
+    method: "POST",
+    body: JSON.stringify(booking),
+  });
+
+export const getStudentBookings = (signal) =>
+  request(STUDENT_BOOKINGS_URL, { signal });
+
+export const getStudentBooking = (bookingId, signal) =>
+  request(
+    `${STUDENT_BOOKINGS_URL}/${encodeURIComponent(bookingId)}`,
+    { signal },
+  );
+
+export const cancelStudentBooking = (bookingId) =>
+  request(`${STUDENT_BOOKINGS_URL}/${encodeURIComponent(bookingId)}/cancel`, {
+    method: "POST",
+  });
+
+const queryString = (filters = {}) => {
+  const searchParams = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") {
+      searchParams.set(key, String(value));
+    }
+  });
+  const query = searchParams.toString();
+  return query ? `?${query}` : "";
+};
+
+export const getStudentOrders = (filters = {}, signal) =>
+  request(`${STUDENT_ORDERS_URL}${queryString(filters)}`, { signal });
+
+export const getStudentOrder = (orderId, signal) =>
+  request(
+    `${STUDENT_ORDERS_URL}/${encodeURIComponent(orderId)}`,
+    { signal },
+  );
+
+export const cancelStudentOrder = (orderId) =>
+  request(`${STUDENT_ORDERS_URL}/${encodeURIComponent(orderId)}/cancel`, {
+    method: "PATCH",
+  });
+
+export const getRestaurantOrders = (filters = {}, signal) =>
+  request(`${RESTAURANT_ORDERS_URL}${queryString(filters)}`, { signal });
+
+export const getRestaurantOrder = (orderId, signal) =>
+  request(
+    `${RESTAURANT_ORDERS_URL}/${encodeURIComponent(orderId)}`,
+    { signal },
+  );
+
+export const updateRestaurantOrderStatus = (orderId, status) =>
+  request(`${RESTAURANT_ORDERS_URL}/${encodeURIComponent(orderId)}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+
+export const getRestaurantInventory = (signal) =>
+  request(RESTAURANT_INVENTORY_URL, { signal });
+
+export const getRestaurantInventoryItem = (listingId, signal) =>
+  request(
+    `${RESTAURANT_INVENTORY_URL}/${encodeURIComponent(listingId)}`,
+    { signal },
+  );
+
+export const adjustRestaurantInventory = (
+  listingId,
+  availableQuantity,
+  reason,
+) =>
+  request(`${RESTAURANT_INVENTORY_URL}/${encodeURIComponent(listingId)}`, {
+    method: "PATCH",
     body: JSON.stringify({
-      email,
-      password,
+      available_quantity: availableQuantity,
+      reason,
     }),
   });
 
-  const data = await response.json();
+export const getRestaurantInventoryHistory = (
+  listingId,
+  filters = {},
+  signal,
+) =>
+  request(
+    `${RESTAURANT_INVENTORY_URL}/${encodeURIComponent(listingId)}/history${queryString(filters)}`,
+    { signal },
+  );
 
-  if (!response.ok) {
-    throw new Error(data.detail || "Login failed");
-  }
+export const getEvents = (filters = {}, signal) =>
+  request(`${EVENTS_URL}${queryString(filters)}`, { signal });
 
-  return data;
-};
+export const getEvent = (eventId, signal) =>
+  request(`${EVENTS_URL}/${encodeURIComponent(eventId)}`, { signal });
+
+export const createEvent = (event) =>
+  request(EVENTS_URL, {
+    method: "POST",
+    body: JSON.stringify(event),
+  });
+
+export const updateEvent = (eventId, event) =>
+  request(`${EVENTS_URL}/${encodeURIComponent(eventId)}`, {
+    method: "PUT",
+    body: JSON.stringify(event),
+  });
+
+export const updateEventStatus = (eventId, status) =>
+  request(`${EVENTS_URL}/${encodeURIComponent(eventId)}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+
+export const cancelEvent = (eventId) =>
+  request(`${EVENTS_URL}/${encodeURIComponent(eventId)}`, {
+    method: "DELETE",
+  });
+
+export const getRestaurantDirectory = (signal) =>
+  request(`${API_BASE_URL}/api/restaurant/directory`, { signal });
+
+export const createQuotationRequests = (eventId, data) =>
+  request(
+    `${EVENTS_URL}/${encodeURIComponent(eventId)}/quotation-requests`,
+    {
+      method: "POST",
+      body: JSON.stringify(data),
+    },
+  );
+
+export const getEventQuotations = (eventId, signal) =>
+  request(
+    `${EVENTS_URL}/${encodeURIComponent(eventId)}/quotations`,
+    { signal },
+  );
+
+export const getRestaurantQuotationRequests = (filters = {}, signal) =>
+  request(
+    `${RESTAURANT_QUOTATION_REQUESTS_URL}${queryString(filters)}`,
+    { signal },
+  );
+
+export const submitQuotation = (requestId, quotation) =>
+  request(
+    `${QUOTATION_REQUESTS_URL}/${encodeURIComponent(requestId)}/quotations`,
+    {
+      method: "POST",
+      body: JSON.stringify(quotation),
+    },
+  );
+
+export const getRestaurantQuotations = (filters = {}, signal) =>
+  request(`${RESTAURANT_QUOTATIONS_URL}${queryString(filters)}`, { signal });
+
+export const getQuotation = (quotationId, signal) =>
+  request(`${QUOTATIONS_URL}/${encodeURIComponent(quotationId)}`, { signal });
+
+export const updateQuotationStatus = (quotationId, status) =>
+  request(`${QUOTATIONS_URL}/${encodeURIComponent(quotationId)}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+
+export const acceptQuotation = (quotationId) =>
+  request(`${QUOTATIONS_URL}/${encodeURIComponent(quotationId)}/accept`, {
+    method: "POST",
+  });
+
+export const getEventOrder = (eventId, signal) =>
+  request(
+    `${EVENTS_URL}/${encodeURIComponent(eventId)}/order`,
+    { signal },
+  );
+
+export const getRestaurantEventOrders = (signal) =>
+  request(`${API_BASE_URL}/api/restaurant/event-orders`, { signal });
+
+export const getEventOrderDetails = (orderId, signal) =>
+  request(`${EVENT_ORDERS_URL}/${encodeURIComponent(orderId)}`, { signal });
+
+export const updateEventOrderStatus = (orderId, status) =>
+  request(`${EVENT_ORDERS_URL}/${encodeURIComponent(orderId)}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+
+const ADMIN_URL = `${API_BASE_URL}/api/admin`;
+
+export const getAdminDashboard = (signal) =>
+  request(`${ADMIN_URL}/dashboard`, { signal });
+
+export const getAdminUsers = (filters = {}, signal) =>
+  request(`${ADMIN_URL}/users${queryString(filters)}`, { signal });
+
+export const getAdminUser = (userId, signal) =>
+  request(`${ADMIN_URL}/users/${encodeURIComponent(userId)}`, { signal });
+
+export const updateAdminUserStatus = (userId, isActive) =>
+  request(`${ADMIN_URL}/users/${encodeURIComponent(userId)}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ is_active: isActive }),
+  });
+
+export const getAdminListings = (filters = {}, signal) =>
+  request(`${ADMIN_URL}/listings${queryString(filters)}`, { signal });
+
+export const getAdminListing = (listingId, signal) =>
+  request(`${ADMIN_URL}/listings/${encodeURIComponent(listingId)}`, { signal });
+
+export const updateAdminListingStatus = (listingId, status, reason) =>
+  request(`${ADMIN_URL}/listings/${encodeURIComponent(listingId)}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status, reason }),
+  });
+
+export const getAdminBookings = (filters = {}, signal) =>
+  request(`${ADMIN_URL}/bookings${queryString(filters)}`, { signal });
+
+export const getAdminBooking = (bookingId, signal) =>
+  request(`${ADMIN_URL}/bookings/${encodeURIComponent(bookingId)}`, { signal });
+
+export const getAdminEvents = (filters = {}, signal) =>
+  request(`${ADMIN_URL}/events${queryString(filters)}`, { signal });
+
+export const getAdminEvent = (eventId, signal) =>
+  request(`${ADMIN_URL}/events/${encodeURIComponent(eventId)}`, { signal });
+
+export const getAdminReports = (filters = {}, signal) =>
+  request(`${ADMIN_URL}/reports${queryString(filters)}`, { signal });
+
+export const getAdminReport = (reportId, signal) =>
+  request(`${ADMIN_URL}/reports/${encodeURIComponent(reportId)}`, { signal });
+
+export const updateAdminReportStatus = (reportId, status, adminNotes) =>
+  request(`${ADMIN_URL}/reports/${encodeURIComponent(reportId)}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status, admin_notes: adminNotes }),
+  });
+
+export const getAdminAuditLogs = (filters = {}, signal) =>
+  request(`${ADMIN_URL}/audit-logs${queryString(filters)}`, { signal });
+
+export const createReport = (report) =>
+  request(`${API_BASE_URL}/api/reports`, {
+    method: "POST",
+    body: JSON.stringify(report),
+  });

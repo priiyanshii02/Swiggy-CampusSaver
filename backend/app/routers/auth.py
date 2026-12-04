@@ -61,7 +61,7 @@ from datetime import timedelta
 from app.schemas.user import UserLogin
 from app.core.security import verify_password
 from app.core.token import create_access_token
-from app.core.config import ACCESS_TOKEN_EXPIRE_MINUTES
+from app.core.config import ACCESS_TOKEN_EXPIRE_MINUTES, SECRET_KEY
 
 
 @router.post("/login")
@@ -86,6 +86,12 @@ def login_user(
         raise HTTPException(
             status_code=403,
             detail="Account is inactive"
+        )
+
+    if not SECRET_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication is not configured"
         )
 
     access_token = create_access_token(

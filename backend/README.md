@@ -1,0 +1,256 @@
+# CampusSaver backend
+
+## Architecture
+
+The backend uses FastAPI, SQLAlchemy 2, and PostgreSQL through Psycopg 3.
+`app/core` contains configuration, roles, password hashing, token handling,
+and authentication dependencies. `app/database/connection.py` owns the shared
+SQLAlchemy engine, declarative base, and request-scoped session dependency.
+`app/models` defines the persisted entities, `app/schemas` defines validated
+request/response types, and `app/routers` contains the existing authentication and user endpoints.
+Restaurant inventory uses the existing listing quantity as the available-stock
+counter and records stock changes in an `inventory_movements` audit ledger.
+
+The existing `/auth` and `/users` endpoints and `users` table are retained.
+The existing `is_active` column represents account status. The application no
+longer creates database tables during import or startup; Alembic migrations
+manage schema changes. The first migration reuses an existing compatible
+`users` table and creates missing domain tables while validating and tightening
+the existing user constraints. It does not delete records. Use a reviewed,
+backed-up migration for any future schema removal.
+
+Restaurant listing endpoints derive the restaurant ID from the authenticated
+partner's `RestaurantProfile`; the client cannot select or impersonate a
+restaurant. A partner account must already have a restaurant profile.
+
+## Configuration
+
+Copy `.env.example` to `.env` in this directory and set values for your
+environment. `.env` is ignored by Git.
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `DATABASE_URL` | Yes for database/API operations | PostgreSQL connection URL, e.g. `postgresql+psycopg://USER:PASSWORD@localhost:5432/campussaver` |
+| `SECRET_KEY` | Yes for JWT login/authentication | Long, randomly generated secret; never commit it |
+| `APP_NAME` | No | API title and health response service name |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | No | JWT lifetime; defaults to `30` |
+| `CORS_ORIGINS` | No | Comma-separated frontend origins; defaults to `http://localhost:5173` |
+
+Database credentials and JWT keys are never included in health responses.
+Without `DATABASE_URL`, the app can serve its liveness endpoint, while
+database-dependent endpoints and database health return HTTP 503.
+
+## Install and run
+
+From `backend` in PowerShell:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Edit .env with your PostgreSQL URL and a private SECRET_KEY.
+alembic upgrade head
+uvicorn app.main:app --reload
+```
+
+Run `alembic upgrade head` before starting database-backed workflows. The
+migration checks compatibility with the current `users` table and will stop
+without changing existing records if required columns are missing or an
+existing role is outside the supported role set.
+
+## Migrations
+
+Run these commands from `backend` with the environment configured:
+
+```powershell
+alembic upgrade head
+alembic current
+alembic history
+```
+
+Some migrations are intentionally non-reversible because downgrading could
+delete order or inventory history. Back up the database and create an explicit,
+reviewed follow-up migration for any rollback or removal.
+
+## Tests
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+The tests cover model metadata, listing management, discovery filters, order
+lifecycle, inventory adjustments, booking reservations/cancellations, role
+authorization, organizer event creation/editing/cancellation, visibility rules,
+sorting, and pagination. Database
+connectivity and migrations should also be checked against a PostgreSQL
+instance configured through `DATABASE_URL`.
+
+## API
+
+Existing authentication and user routes remain unchanged. Restaurant listing
+management is available to authenticated restaurant partners:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/` | Welcome response |
+| `GET` | `/health` | Backward-compatible database health check used by the frontend |
+| `GET` | `/api/health` | Liveness check |
+| `GET` | `/api/db-health` | Database connectivity check |
+| `POST` | `/api/restaurant/listings` | Create a draft listing |
+| `GET` | `/api/restaurant/listings?listing_status=all` | List this partner's listings; filter with `published`, `draft`, or `paused` |
+| `GET` | `/api/restaurant/listings/{listing_id}` | Get one of this partner's listings |
+| `PUT` | `/api/restaurant/listings/{listing_id}` | Update a listing |
+| `PATCH` | `/api/restaurant/listings/{listing_id}/publish` | Publish a valid draft |
+| `PATCH` | `/api/restaurant/listings/{listing_id}/pause` | Pause a published listing |
+| `PATCH` | `/api/restaurant/listings/{listing_id}/resume` | Resume a paused listing |
+| `DELETE` | `/api/restaurant/listings/{listing_id}` | Soft-remove a listing |
+| `GET` | `/api/student/listings` | Browse published listings with search, filters, sorting, and pagination (student role) |
+| `GET` | `/api/student/listings/{listing_id}` | Read one discoverable listing (student role) |
+| `GET` | `/api/student/categories` | List categories with currently available food (student role) |
+| `POST` | `/api/student/bookings` | Reserve published food and create a pending booking (student role) |
+| `GET` | `/api/student/bookings` | List the authenticated student's bookings (student role) |
+| `GET` | `/api/student/bookings/{booking_id}` | Read one of the authenticated student's bookings |
+| `POST` | `/api/student/bookings/{booking_id}/cancel` | Cancel a pending or confirmed booking and restore stock |
+| `GET` | `/api/student/orders` | List the authenticated student's orders; optionally filter with `status` |
+| `GET` | `/api/student/orders/{order_id}` | Get one of the authenticated student's orders |
+| `PATCH` | `/api/student/orders/{order_id}/cancel` | Cancel an eligible order and restore stock |
+| `GET` | `/api/restaurant/orders` | List orders belonging to the authenticated partner's restaurant |
+| `GET` | `/api/restaurant/orders/{order_id}` | Get one order belonging to the partner's restaurant |
+| `PATCH` | `/api/restaurant/orders/{order_id}/status` | Advance an order through its permitted lifecycle |
+| `GET` | `/api/restaurant/inventory` | List this partner's listing stock and reservation totals |
+| `GET` | `/api/restaurant/inventory/{listing_id}` | Get inventory for one owned listing |
+| `PATCH` | `/api/restaurant/inventory/{listing_id}` | Set available quantity; include a reason |
+| `GET` | `/api/restaurant/inventory/{listing_id}/history` | Read paginated stock movement history |
+| `POST` | `/api/events` | Create an event as an authenticated event organizer |
+| `GET` | `/api/events?q=&status=` | List/search the organizer's events; admins can view all |
+| `GET` | `/api/events/{event_id}` | Get an owned event; admins can view any event |
+| `PUT` | `/api/events/{event_id}` | Update an owned draft/open event |
+| `PATCH` | `/api/events/{event_id}/status` | Advance event status through allowed transitions |
+| `DELETE` | `/api/events/{event_id}` | Soft-cancel an eligible event |
+| `POST` | `/api/reports` | Create an issue report for any authenticated user |
+| `GET` | `/api/admin/dashboard` | Return live platform statistics (admin role) |
+| `GET` | `/api/admin/users` | Search, filter and paginate users (admin role) |
+| `GET` | `/api/admin/users/{user_id}` | Read user and restaurant-profile details (admin role) |
+| `PATCH` | `/api/admin/users/{user_id}/status` | Activate or deactivate an eligible account (admin role) |
+| `GET` | `/api/admin/listings` | Search, filter and paginate listings (admin role) |
+| `GET` | `/api/admin/listings/{listing_id}` | Read a listing for moderation (admin role) |
+| `PATCH` | `/api/admin/listings/{listing_id}/status` | Pause or remove a listing and create an audit record |
+| `GET` | `/api/admin/bookings` | Search, filter and paginate bookings (admin role) |
+| `GET` | `/api/admin/bookings/{booking_id}` | Read booking and related-party details (admin role) |
+| `GET` | `/api/admin/events` | Search, filter and paginate campus events (admin role) |
+| `GET` | `/api/admin/events/{event_id}` | Read organizer and event details (admin role) |
+| `GET` | `/api/admin/reports` | Search and paginate issue reports (admin role) |
+| `GET` | `/api/admin/reports/{report_id}` | Read report details and resolution notes (admin role) |
+| `PATCH` | `/api/admin/reports/{report_id}/status` | Resolve or reject a report and create an audit record |
+| `GET` | `/api/admin/audit-logs` | Read paginated administrative audit history |
+| `GET` | `/api/restaurant/directory` | List approved restaurants for an event organizer's request form |
+| `POST` | `/api/events/{event_id}/quotation-requests` | Send a tailored food request to one or more approved restaurants |
+| `GET` | `/api/events/{event_id}/quotations` | Compare quotations for an event (owner only) |
+| `GET` | `/api/restaurant/quotation-requests` | View quotation requests sent to this restaurant |
+| `POST` | `/api/quotation-requests/{request_id}/quotations` | Submit one itemized quotation for a restaurant request |
+| `GET` | `/api/restaurant/quotations` | List this restaurant's quotation submissions |
+| `GET` | `/api/quotations/{quotation_id}` | Read a quotation as its event organizer or restaurant partner |
+| `PATCH` | `/api/quotations/{quotation_id}/status` | Review/reject as event owner, or withdraw as submitting restaurant |
+| `POST` | `/api/quotations/{quotation_id}/accept` | Accept an eligible quotation and create its event order (event owner only) |
+| `GET` | `/api/events/{event_id}/order` | Track the accepted order as the event owner |
+| `GET` | `/api/restaurant/event-orders` | List event orders assigned to this restaurant |
+| `GET` | `/api/event-orders/{order_id}` | Read an event order as its organizer or assigned restaurant |
+| `PATCH` | `/api/event-orders/{order_id}/status` | Advance restaurant order status or cancel while still confirmed |
+| `POST` | `/auth/register` | Register a student |
+| `POST` | `/auth/login` | Authenticate and receive a bearer token |
+| `GET` | `/users/me` | Current authenticated user's profile |
+| `GET` | `/users/admin-check` | Admin authorization check |
+| `GET` | `/users/student-dashboard` | Student authorization check |
+| `GET` | `/users/restaurant-dashboard` | Restaurant-partner authorization check |
+| `GET` | `/users/event-dashboard` | Event-organizer authorization check |
+
+FastAPI's OpenAPI documentation is available at `/docs`. Listing categories
+accepted for new listings are `meals`, `snacks`, `bakery`, `beverages`,
+`desserts`, `produce`, and `other`. Image upload storage is not configured;
+listings may optionally include an HTTP(S) image URL.
+
+Student discovery only returns `published` listings and legacy `available`
+listings; drafts, paused, removed, expired, and legacy sold-out listings are
+not browseable. The listing endpoint accepts `q`, `category`, `min_price`,
+`max_price`, `location`, `restaurant`, `pickup_time`, `available_only`,
+`sort_by`, `page`, and `page_size` query parameters. Price filters use the
+discounted price. `available_only` defaults to `true`; setting it to `false`
+can reveal a published listing with zero quantity, which is explicitly
+returned with `availability_status: "sold_out"`. Sort values are `price_asc`,
+`price_desc`, `newest`, and `discount_desc`. Results include `items`, `total`,
+`page`, `page_size`, and `pages`.
+
+Booking requests accept `listing_id`, `quantity`, and optional
+`pickup_information`; prices are calculated on the server. Stock is reserved
+with a conditional SQL update in the same transaction as the booking insert,
+so simultaneous requests cannot oversell. Cancellation is allowed for
+`pending` and `confirmed` bookings only; the booking state change and stock
+restoration commit together, and subsequent cancellation attempts do not
+restore stock again. `unit_price` records the discounted price at booking
+time. It is nullable only for legacy bookings created before the price
+snapshot migration. This module does not charge or process payments.
+
+Orders reuse the `bookings` table. Restaurant status transitions are
+`pending` → `confirmed` → `ready_for_pickup` → `completed`; students may cancel
+only `pending` or `confirmed` orders through the existing atomic cancellation
+flow. Restaurant order responses include only the student's name, not email or
+phone. Legacy `no_show` records remain readable but cannot transition.
+
+Inventory reservations use a conditional stock update and write the booking
+and movement record in the same transaction. Eligible cancellations restore
+stock and add one cancellation movement atomically; duplicate cancellation
+cannot restore stock again. Completed orders remain consumed. The inventory
+dashboard reports available quantity, active reservations, and total listed
+quantity (available plus non-cancelled bookings). New listings and existing
+listings at migration time receive an opening-stock movement. Manual stock
+updates set the available quantity and require a reason; when an active listing
+reaches zero it is marked sold out and cannot be booked.
+
+Event organizers can create events with a future-or-today date, start/end time,
+venue, campus location, attendee count, food requirements, dietary preferences,
+special instructions, and budget. Event status transitions are `draft` →
+`open` → `confirmed` → `completed`; eligible draft, open, and confirmed events
+may be cancelled. `DELETE /api/events/{event_id}` marks an event cancelled
+rather than deleting its record. Organizers only see and manage their own
+events; admins can view and manage all events, but event creation is restricted
+to organizers. Search and status filters are supported on the event list.
+Migration `20261204_0006` adds event times, campus and preference fields, and
+update timestamps; legacy `planning` statuses become `draft`, and existing
+events receive safe defaults for fields that were not previously stored.
+
+Bulk event quotations use the existing `restaurant_quotations` table, extended
+with request, pricing, fulfillment, and validity details. Each restaurant
+invitation is a separate `quotation_requests` row, scoped to that recipient.
+The organizer must own an open event and can send requests only to approved
+restaurants. Restaurant partners can read and answer only requests addressed
+to their own profile. Quotation totals are checked against unit price,
+quantity, and additional charges. The event owner may mark offers under
+review, reject them, or accept one offer; a transaction locks the event and
+creates exactly one `event_orders` record, rejecting competing offers. Event
+orders are unique per event, so this workflow does not support split catering
+orders. The accepted total is checked against the selected request's budget.
+Restaurant partners advance order status from confirmed to preparing, ready,
+and completed; the event owner may cancel an order only while confirmed.
+
+Migration `20261204_0007` creates request/order tables and extends existing
+quotation rows without deleting historical records. Accepted legacy
+quotations are backfilled as confirmed event orders; the migration stops if
+an event has conflicting accepted quotations, requiring those records to be
+resolved first.
+
+Admin APIs require an authenticated user with the `admin` role. Dashboard
+statistics are calculated from database records. Admin user, listing,
+booking, event, report, and audit list endpoints use SQLAlchemy filtering and
+consistent `page`, `page_size`, and `pagination` response fields. Account
+activation/deactivation is audited; administrators cannot deactivate their own
+account or other admin accounts. Listing and report moderation are also audited.
+
+Issue reports support `pending`, `under_review`, `resolved`, and `rejected`
+statuses. Migration `20261204_0008` adds event references, resolution notes,
+timestamps, and the `admin_audit_logs` table. Legacy `open`, `reviewing`, and
+`dismissed` report statuses are mapped to `pending`, `under_review`, and
+`rejected` without deleting records.
+
+The React app uses `VITE_API_URL` and defaults to `http://localhost:8000`.
+Set it in `frontend/.env` when the backend runs at a different origin.
