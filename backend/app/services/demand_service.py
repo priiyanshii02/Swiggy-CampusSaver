@@ -100,4 +100,3 @@ def forecast_demand(
         "model": metadata,
         "forecasts": forecasts,
     }
-

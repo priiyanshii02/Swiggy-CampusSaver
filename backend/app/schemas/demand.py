@@ -37,4 +37,3 @@ class DemandForecastResponse(BaseModel):
     advisory_note: str
     model: DemandModelInfo
     forecasts: list[DemandForecastDay]
-

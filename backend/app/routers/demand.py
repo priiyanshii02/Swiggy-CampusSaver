@@ -65,4 +65,3 @@ def demand_model_info(
         return get_model_info(source)
     except ModelUnavailableError as exc:
         _raise_service_error(exc)
-

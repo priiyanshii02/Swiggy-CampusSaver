@@ -71,4 +71,3 @@ def load_artifact(source: DatasetSource, root: Path | None = None) -> tuple[Any,
         raise ModelUnavailableError("Demand model metadata is invalid or incompatible")
     model = joblib.load(model_path)
     return model, metadata
-
