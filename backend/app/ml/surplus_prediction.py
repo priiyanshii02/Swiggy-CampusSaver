@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import timedelta
 from math import ceil, sqrt
+from time import perf_counter
 from typing import Any
 
 import numpy as np
@@ -12,6 +13,7 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 from app.ml.feature_engineering import prepare_surplus_dataset
+from app.ml.evaluation import chronological_partitions, evaluate_rolling_horizons
 from app.ml.preprocessing import LOCAL_TZ
 
 TARGET = "initial_surplus_quantity"
@@ -123,45 +125,110 @@ def calculate_metrics(actual, predicted):
             "r2": float(r2_score(y, p)) if len(y) > 1 and np.var(y) > 0 else None, "scored_samples": int(len(y))}
 
 
-def _walk(model, train, test, baseline):
+def _walk(model, train, test, baseline, return_details=False):
     histories = {}
     for rid, group in train.groupby("restaurant_id"):
         histories[int(rid)] = {r.local_date: float(getattr(r, TARGET)) for r in group.itertuples(index=False)}
     labels = {(int(r.restaurant_id), r.local_date): float(getattr(r, TARGET)) for r in test.itertuples(index=False)}
     actual, predicted = [], []
+    details = []
     for day in pd.date_range(min(test.local_date), max(test.local_date), freq="D").date:
+        feature_rows, feature_restaurants = [], []
         for rid in sorted(set(histories) | set(test.restaurant_id.astype(int))):
             history = histories.setdefault(rid, {})
             try:
                 features = feature_row(rid, day, history)
             except InsufficientSurplusHistory:
                 continue
-            value = model.predict_one(rid, features) if baseline else float(model.predict(pd.DataFrame([features], columns=FEATURE_NAMES))[0])
-            value = max(0.0, float(value))
-            if (rid, day) in labels:
-                actual.append(labels[(rid, day)])
-                predicted.append(value)
-            history[day] = value
-    return actual, predicted
+            if baseline:
+                features["_prediction"] = max(0.0, float(model.predict_one(rid, features)))
+                feature_rows.append(features)
+                feature_restaurants.append(rid)
+            else:
+                feature_rows.append(features)
+                feature_restaurants.append(rid)
+        if feature_rows:
+            if baseline:
+                values = [row.pop("_prediction") for row in feature_rows]
+            else:
+                values = np.maximum(0.0, np.asarray(model.predict(pd.DataFrame(feature_rows, columns=FEATURE_NAMES)), dtype=float).reshape(-1))
+            for rid, value in zip(feature_restaurants, values):
+                value = float(value)
+                if (rid, day) in labels:
+                    actual.append(labels[(rid, day)])
+                    predicted.append(value)
+                    details.append({"restaurant_id": rid, "local_date": day, "actual": labels[(rid, day)], "predicted": value})
+                histories[rid][day] = value
+    return (actual, predicted, details) if return_details else (actual, predicted)
 
 
-def train_and_evaluate(daily: pd.DataFrame, random_seed: int = 42):
+def train_and_evaluate(daily: pd.DataFrame, random_seed: int = 42, progress=None):
+    started = perf_counter()
+    progress = progress or (lambda stage, elapsed: None)
     data = normalize_daily_dataset(daily)
     if data.empty:
         raise InsufficientSurplusHistory("No valid initial-stock observations are available")
-    train, test = chronological_split(data)
+    partitions = chronological_partitions(data)
+    if partitions["status"] != "ok":
+        raise InsufficientSurplusHistory(partitions["reason"])
+    train, validation, test = partitions["training"], partitions["validation"], partitions["testing"]
+    progress("chronological_split", perf_counter() - started)
     features = build_supervised_features(train)
     if len(features) < MIN_TRAIN_SAMPLES:
         raise InsufficientSurplusHistory(f"Need at least {MIN_TRAIN_SAMPLES} training rows with complete calendar lags; found {len(features)}")
     baseline = HistoricalMeanSurplus().fit(train)
     candidate = RandomForestRegressor(n_estimators=200, min_samples_leaf=2, random_state=random_seed, n_jobs=-1)
     candidate.fit(features[FEATURE_NAMES], features[TARGET])
-    b_y, b_p = _walk(baseline, train, test, True)
-    r_y, r_p = _walk(candidate, train, test, False)
+    candidate.set_params(n_jobs=1)
+    progress("training", perf_counter() - started)
+    b_y, b_p = _walk(baseline, train, validation, True)
+    r_y, r_p = _walk(candidate, train, validation, False)
     if not b_y or len(b_y) != len(r_y):
-        raise InsufficientSurplusHistory("No comparable held-out observations with complete prior calendar history")
+        raise InsufficientSurplusHistory("No comparable validation observations with complete calendar history")
+    validation_metrics = {"historical_mean": calculate_metrics(b_y, b_p), "random_forest": calculate_metrics(r_y, r_p)}
+    progress("validation", perf_counter() - started)
+    selected = "random_forest" if validation_metrics["random_forest"]["mae"] < validation_metrics["historical_mean"]["mae"] else "historical_mean"
+    combined = pd.concat([train, validation], ignore_index=True)
+    baseline = HistoricalMeanSurplus().fit(combined)
+    selection_training_features = features
+    features = build_supervised_features(combined)
+    candidate = RandomForestRegressor(n_estimators=200, min_samples_leaf=2, random_state=random_seed, n_jobs=-1)
+    candidate.fit(features[FEATURE_NAMES], features[TARGET])
+    candidate.set_params(n_jobs=1)
+    b_y, b_p, baseline_details = _walk(baseline, combined, test, True, return_details=True)
+    r_y, r_p, forest_details = _walk(candidate, combined, test, False, return_details=True)
+    progress("final_test", perf_counter() - started)
+    if not b_y or len(b_y) != len(r_y):
+        raise InsufficientSurplusHistory("No comparable final-test observations with complete calendar history")
     metrics = {"historical_mean": calculate_metrics(b_y, b_p), "random_forest": calculate_metrics(r_y, r_p)}
-    selected = "random_forest" if metrics["random_forest"]["mae"] < metrics["historical_mean"]["mae"] else "historical_mean"
-    return {"model": candidate if selected == "random_forest" else baseline, "model_type": selected,
-            "comparison_metrics": metrics, "training_daily": train, "testing_daily": test,
-            "training_features": features, "test_scored_samples": metrics[selected]["scored_samples"], "feature_names": FEATURE_NAMES.copy()}
+    per_restaurant = {}
+    for rid in sorted(test.restaurant_id.astype(int).unique()):
+        b_rows = [row for row in baseline_details if row["restaurant_id"] == rid]
+        r_rows = [row for row in forest_details if row["restaurant_id"] == rid]
+        expected = sum(1 for row in test.itertuples(index=False) if int(row.restaurant_id) == rid)
+        if not r_rows:
+            per_restaurant[str(rid)] = {"status": "insufficient_data", "mae": None, "rmse": None, "r2": None,
+                "scored_samples": 0, "baseline_mae": None, "baseline_improvement_percent": None,
+                "forecast_coverage": 0.0 if expected else None}
+            continue
+        actual = [row["actual"] for row in r_rows]
+        selected_rows = b_rows if selected == "historical_mean" else r_rows
+        restaurant_metrics = calculate_metrics(actual, [row["predicted"] for row in selected_rows])
+        baseline_mae = calculate_metrics(actual, [row["predicted"] for row in b_rows])["mae"]
+        restaurant_metrics["baseline_mae"] = baseline_mae
+        restaurant_metrics["baseline_improvement_percent"] = ((baseline_mae - restaurant_metrics["mae"]) / baseline_mae * 100
+            if baseline_mae not in (None, 0) and restaurant_metrics["mae"] is not None else (0.0 if baseline_mae == restaurant_metrics["mae"] == 0 else None))
+        restaurant_metrics["forecast_coverage"] = len(selected_rows) / expected if expected else None
+        per_restaurant[str(rid)] = restaurant_metrics
+    selected_model = candidate if selected == "random_forest" else baseline
+    horizon_metrics = evaluate_rolling_horizons(selected_model, baseline, combined, test, kind="surplus")
+    progress("multi_horizon", perf_counter() - started)
+    return {"model": selected_model, "model_type": selected,
+            "comparison_metrics": metrics, "validation_metrics": validation_metrics,
+            "per_restaurant_metrics": per_restaurant,
+            "forecast_horizons": horizon_metrics,
+            "training_daily": combined, "original_training_daily": train, "validation_daily": validation, "testing_daily": test,
+            "training_features": features, "selection_training_features": selection_training_features,
+            "test_scored_samples": metrics[selected]["scored_samples"], "feature_names": FEATURE_NAMES.copy(),
+            "random_seed": random_seed,
+            "evaluation_protocol": "70/15/15 chronological calendar-date split; validation MAE selects the model; refit on training plus validation; final test evaluated once recursively."}

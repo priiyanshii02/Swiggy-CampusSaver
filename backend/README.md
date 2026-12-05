@@ -1223,3 +1223,17 @@ telemetry, payment settlement, actual attendance, and currency codes are not
 stored. Model file presence is checked without testing binary integrity. These
 responses summarize stored operational facts and current states; they are not
 historical snapshots or proof of business outcomes.
+# Phase 3 Module 9: Model Evaluation
+
+The reproducible evaluation architecture, targets, leakage controls, chronological selection protocol, metric definitions, artifact integrity behavior, limitations, and Module 10 guidance are documented in [docs/MODEL_EVALUATION.md](docs/MODEL_EVALUATION.md).
+
+Run from `backend/`:
+
+```powershell
+python -m scripts.evaluate_models --source synthetic --seed 7
+python -m scripts.evaluate_models --source actual --seed 7
+```
+
+Reports are written to `evaluation_reports/synthetic/` and `evaluation_reports/actual/` as JSON and Markdown. They are source-separated and ignored by git because actual reports can contain operational aggregate data. Evaluation does not overwrite artifacts. Train artifacts only through the explicit `scripts.train_demand_model` and `scripts.train_surplus_model` commands. See the methodology document for the local authenticated four-role API smoke-test workflow.
+
+The CLI prints elapsed progress for data loading, audits, split/training/validation/test/horizon stages, and report writing. Inference batches restaurants per date and remains recursive between dates. The supplied synthetic evaluation completed in about 8.7 seconds in the local Windows virtual environment; the controlled inference comparison and its limits are recorded in `docs/MODEL_EVALUATION.md`.
