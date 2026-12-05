@@ -30,7 +30,7 @@ environment. `.env` is ignored by Git.
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `DATABASE_URL` | Yes for database/API operations | PostgreSQL connection URL, e.g. `postgresql+psycopg://USER:PASSWORD@localhost:5432/campussaver` |
+| `DATABASE_URL` | Yes for database/API operations | PostgreSQL connection URL, e.g. `postgresql+psycopg://postgres:SET_PASSWORD_LOCALLY@localhost:5432/campussaver_db` |
 | `SECRET_KEY` | Yes for JWT login/authentication | Long, randomly generated secret; never commit it |
 | `APP_NAME` | No | API title and health response service name |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | No | JWT lifetime; defaults to `30` |
@@ -254,3 +254,65 @@ timestamps, and the `admin_audit_logs` table. Legacy `open`, `reviewing`, and
 
 The React app uses `VITE_API_URL` and defaults to `http://localhost:8000`.
 Set it in `frontend/.env` when the backend runs at a different origin.
+
+## Phase 3, Module 1: ML environment and data preparation
+
+The ML preparation package uses the existing `SessionLocal` SQLAlchemy
+configuration and reads the current `FoodListing`, `Booking`,
+`InventoryMovement`, `RestaurantProfile`, and `CampusEvent` models. It does not
+create a second connection or change the database schema. Install the pinned
+Python 3.13-compatible NumPy, Pandas, Scikit-learn, and Joblib dependencies
+with `python -m pip install -r requirements.txt`.
+
+From this directory, with `.env` configured and migrations applied, inspect
+the data available for initial development:
+
+```powershell
+python -m scripts.check_dataset
+```
+
+An empty or unconfigured database is reported cleanly. The readiness flag is a
+minimum-volume heuristic (at least 30 prepared demand rows across 14 days and
+30 initial-stock rows), not a claim that the data is representative or ready
+for production.
+
+Generate optional reproducible examples without writing to PostgreSQL:
+
+```powershell
+python -m scripts.generate_synthetic_data
+python -m scripts.generate_synthetic_data --rows 1000 --seed 7
+```
+
+The generator writes clearly marked CSVs under `datasets/synthetic/` by
+default. Change its destination with `--output-dir`. Actual database extracts
+are not automatically written to disk. Generated datasets and model artifacts
+are ignored by Git; `.gitkeep` files preserve the empty directories.
+
+`app.ml.data_loader.extract_ml_data()` returns curated source frames. User IDs,
+contact details, credentials, pickup instructions, and unrelated free text are
+not included. The demand dataset has one row per listing and Asia/Kolkata
+booking date; `daily_booked_quantity` counts all recorded booking quantities,
+including bookings later cancelled or marked no-show. Status is not a feature,
+since it is a post-booking outcome. This is observed reservation intent, not
+unconstrained demand: stockouts can prevent demand from being recorded, and
+dates with no booking are omitted rather than assumed to be zero-demand days.
+
+The surplus dataset uses each historical `initial_stock` movement's
+`new_quantity` as `initial_surplus_quantity`. Current `available_quantity` and
+later movement outcomes are excluded. Because this schema does not version
+mutable listing prices, categories, or restaurant locations, those fields are
+not included in the `DEMAND_FEATURES` or `SURPLUS_FEATURES` input whitelists.
+Booking hour is retained as descriptive timing context in the daily demand
+frame, not an input, because observed booking times occur during the target
+day. Discount percentage is calculated as context in the surplus frame but is
+not a safe historical model input until price snapshots exist. Calendar values
+are derived in Asia/Kolkata while timestamps remain timezone-aware. Both builders
+return prepared frames for future model development; this module does not train
+models, persist real extracts, or expose AI endpoints.
+
+Run the focused ML preparation tests alongside the existing test suite:
+
+```powershell
+python -m unittest discover -s tests -p "test_ml_*.py" -v
+python -m unittest discover -s tests -v
+```

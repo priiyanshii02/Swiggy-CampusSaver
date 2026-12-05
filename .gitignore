@@ -6,9 +6,17 @@
 
 # Python
 venv/
+.venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Generated ML data and model artifacts
+backend/datasets/**/*.csv
+backend/datasets/**/*.parquet
+backend/datasets/**/*.json
+backend/ml_artifacts/**
+!backend/ml_artifacts/.gitkeep
 
 # Node
 node_modules/
