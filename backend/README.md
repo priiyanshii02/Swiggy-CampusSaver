@@ -600,3 +600,111 @@ bookings and rerun the actual command; do not treat synthetic output as an
 actual model. If an API reports no model, explicitly train the selected source
 first. For demo requests, also keep the generated synthetic CSV in
 `datasets/synthetic/`.
+
+## Phase 3, Module 5: Student food recommendations
+
+`GET /ai/recommendations/student` is available only to an authenticated student.
+The service derives its profile from that student's own `completed` bookings;
+cancelled, pending, and no-show rows are not positive signals. Historical price
+preference uses the median of saved booking `unit_price` snapshots, never the
+listing's current price. Category, food name, and description signals come
+from the current listing record because historical metadata snapshots do not
+exist; recommendations explain this only through generic preference reasons
+and do not expose another user's history. No sensitive or dietary traits are
+inferred.
+
+The content signal applies scikit-learn TF-IDF to the concatenated food name,
+description, category, and restaurant name from usable completed bookings and
+uses cosine similarity against each candidate. If vocabulary is empty or text
+is insufficient, the deterministic fallback is that candidate's category
+frequency divided by the most frequent booked category count. New students,
+students with fewer than two usable completed booking records, and students
+with no usable historical content receive `cold_start` ranking; sparse history
+is not used as though it were a stable profile. TF-IDF needs no trained model
+artifact.
+
+Each score component is normalized to `[0, 1]`:
+
+- Food preference: TF-IDF cosine similarity; fallback category frequency / highest category frequency. An explicit category filter supplies a match value of 1 for the filtered candidates.
+- Budget: with an explicit `max_price`, `max(0, 1 - discounted_price / max_price)` (with zero budget/zero price scoring 1). Otherwise, when history has saved prices, `max(0, 1 - abs(discounted_price - median_booking_unit_price) / max(median_booking_unit_price, 1))`.
+- Campus: 1 for an exact campus name match and 0.75 for a partial campus name match when a campus filter is selected.
+- Discount: `(regular_price - discounted_price) / regular_price`; zero when regular price is zero.
+- Pickup urgency: `max(0, 1 - minutes_until_close / 1440)`, capped at 1.
+
+The defaults are food preference 30%, budget 25%, campus 20%, discount 15%,
+and urgency 10%. The ranking score is `100 * sum(component * weight) / sum(available component weights)`; components without evidence are omitted and the remaining weights are renormalized. Explicit filters are hard candidate filters before ranking. A maximum budget is always a hard ceiling. Equal scores break ties by larger actual discount, earlier pickup date/deadline, then listing ID. Scores are ranking values, not probabilities or confidence.
+
+Only approved-restaurant listings with published/available status, positive
+stock, a non-empty food-safety information field, a non-null pickup date, and
+an unexpired Asia/Kolkata pickup deadline are candidates. The presence of
+food-safety information is an existing listing eligibility field, not a food
+safety guarantee. Location matching uses campus names only; the service does
+not claim distance. Recommendations never use dynamic-pricing suggestions,
+synthetic forecasts, or any model artifacts, and never create bookings or
+change stock or prices.
+
+### Endpoint
+
+```text
+GET /ai/recommendations/student?campus_location=North&category=meals&min_price=20&max_price=150&pickup_date=YYYY-MM-DD&restaurant_id=4&limit=10&offset=0
+```
+
+Every query parameter is optional. `category` must be one of the supported
+listing categories; prices must be nonnegative and `min_price` cannot exceed
+`max_price`; pickup dates cannot be in the past. `limit` is 1–50 and `offset`
+is 0–10000. The service scores at most the 500 earliest-closing eligible
+candidates after filters, then sorts and paginates that bounded pool. The
+response distinguishes `total_eligible` from `total_ranked` and reports the
+candidate limit so callers can see this bound.
+
+Example response shape:
+
+```json
+{
+  "strategy": "personalized",
+  "total_eligible": 1,
+  "total_ranked": 1,
+  "limit": 10,
+  "offset": 0,
+  "returned": 1,
+  "candidate_limit": 500,
+  "candidate_count": 1,
+  "sufficient_booking_history": true,
+  "ranking_method": "tfidf_cosine",
+  "recommendation_timestamp": "2026-12-05T16:00:00+05:30",
+  "recommendations": [{
+    "listing_id": 12,
+    "food_name": "Vegetable biryani",
+    "description": "Spiced rice bowl",
+    "category": "meals",
+    "image_url": null,
+    "restaurant_id": 4,
+    "restaurant_name": "Campus Cafe",
+    "campus_location": "North Campus",
+    "regular_price": "100.00",
+    "discounted_price": "70.00",
+    "discount_percentage": 30.0,
+    "available_quantity": 5,
+    "pickup_date": "2026-12-07",
+    "pickup_start_time": "12:00:00",
+    "pickup_end_time": "14:00:00",
+    "recommendation_score": 72.5,
+    "component_scores": {"food_preference": 0.8, "discount_attractiveness": 0.3, "pickup_urgency": 0.9},
+    "recommendation_reasons": ["Matches a category from your completed booking history.", "Offers a 30% discount from its regular price."]
+  }]
+}
+```
+
+Manual verification: log in as a student with no completed bookings and request
+recommendations; verify `cold_start`, then try category, campus, and maximum
+price filters. Complete at least two bookings in a test environment and verify
+`personalized` strategy and history-based reasons. Confirm a different
+student's bookings do not affect the response, and that sold-out, pending
+restaurant, undated, and expired listings are absent. Check that listing
+quantities, prices, bookings, and inventory movement counts do not change.
+
+Limitations: content signals use mutable current listing text/category rather
+than historical snapshots; candidate processing is capped at 500 per filtered
+request; and sparse actual booking data can limit personalization quality.
+Collaborative filtering could be evaluated later when sufficient privacy-safe
+interaction volume exists, but this module does not implement it.
