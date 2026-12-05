@@ -1034,3 +1034,192 @@ Limitations: completion times, status history, payment settlement, regular
 price snapshots, physical disposal, food weights, and environmental conversion
 factors are absent. These metrics describe recorded quantities and current
 states only; they are not a complete historical waste ledger.
+
+## Phase 3 Module 8: Administrator Analytics Dashboard APIs
+
+The `/ai/analytics/admin` APIs are read-only and administrator-only. They use
+SQL aggregate queries over current operational records and reuse the Module 7
+`analytics_dates.py`, `waste_analytics_service.py`, and
+`model_monitoring_service.py`. They do not call the application's own HTTP
+endpoints, mutate records, expose user/contact/report/quotation details, or
+train models. Existing `/api/admin/*` management routes remain separate.
+
+All date-filtered endpoints use inclusive Asia/Kolkata calendar dates, default
+to the latest 30 dates ending today, and cap ranges at 366 dates. Timestamp
+filters are converted to half-open UTC intervals. User, restaurant, listing,
+booking, event, request, quote, order, and audit series use their stored
+creation/submission timestamp, as identified below. Event schedules use
+`event_date`. Booking and event-order status metrics use each record's current
+status; no historical status or completion snapshots are inferred.
+
+### Endpoint map
+
+| Endpoint | Dashboard cards/charts | Date basis |
+| --- | --- | --- |
+| `GET /ai/analytics/admin/overview` | Current platform KPIs, date-filtered activity, finance, Module 7 rescue metrics, operational indicators, model status | Per-metric timestamp/cohort labels in response |
+| `GET /ai/analytics/admin/trends` | User and restaurant registration, listing/booking/event/quote activity, completed booking values, food-rescue cohort charts | Registration/creation/submission timestamps plus separate pickup-date rescue cohorts |
+| `GET /ai/analytics/admin/restaurants` | Paginated restaurant approval and aggregate performance table | Current approval/listing state; bookings by `booking_date`; event orders by `created_at`; rescue by Module 7 pickup cohort |
+| `GET /ai/analytics/admin/events` | Event statuses/budgets/attendees, quotation pipeline, event orders and scheduled-event chart | Events by `created_at`, schedule by `event_date`, requests by `created_at`, quotes by `submission_date`, orders by `created_at` |
+| `GET /ai/analytics/admin/models` | Demand/surplus artifact status and rule/heuristic algorithm cards | Current fixed-path model registry metadata; no date filter |
+
+Date filters are supported by overview, trends, restaurants, and events.
+Trends support `group_by=daily|weekly|monthly` (default `daily`); event
+analytics may optionally include `group_by` for scheduled-event trends.
+Restaurant analytics support optional `restaurant_id`, `limit` (1–100,
+default 50), and `offset` (0–10000). Trends can optionally filter restaurant
+listing, booking, quotation, and Module 7 rescue series; user/restaurant
+registration and platform event series remain platform-wide. Event analytics'
+`restaurant_id` filters student listing-booking financials, quotation
+requests/quotes, and event orders, while campus-event totals remain
+platform-wide. The models endpoint reports current metadata and accepts no
+date parameters.
+
+### Metric definitions
+
+- User totals and role distribution are current counts for student,
+  restaurant-partner, event-organizer, and admin roles. New registrations use
+  `users.created_at`. `is_active` is reported only as current enabled/disabled
+  account state, not evidence of product activity. Login, retention, DAU, and
+  MAU are unavailable.
+- Restaurant profile totals and approval distribution use the current
+  `approved`, `pending`, `rejected`, and `suspended` values. Profile
+  registrations use `restaurant_profiles.created_at`. Listing/booking activity
+  is reported separately from approval state; current suspension does not
+  erase prior activity. Restaurant tables are paginated and omit owner details.
+- Listing totals/status/categories/current available quantity describe current
+  database state. Listing creation uses `food_listings.created_at`. Valid
+  pickup date count requires a non-null date and a valid same-day time window;
+  missing dates are counted separately. Elapsed pickup windows follow
+  Asia/Kolkata date/end-time rules. Stored `expired` status and elapsed-window
+  count can overlap and are not added together. Current quantity is not
+  historical supply; supply/rescue comes from Module 7 inventory movements.
+- Booking counts/quantities use all records created in the selected
+  `booking_date` interval, split by current `pending`, `confirmed`,
+  `ready_for_pickup`, `completed`, `cancelled`, and `no_show` statuses. Completed
+  value sums stored `total_amount` only for currently completed booking
+  records. No joins to multiple movement rows are used for booking totals.
+- Event totals, expected attendees, and declared budgets describe records and
+  current event statuses. Creation cohorts use `campus_events.created_at`;
+  upcoming status uses scheduled `event_date`. Expected attendees are not
+  actual attendance and declared budget is not expenditure.
+- Requests use their `created_at`; quotes use `submission_date`; event orders
+  use `created_at`. Request, quote, and order status distributions are separate.
+  Quote amounts are not added as transaction values. Completed event-order
+  value sums `EventOrder.total_amount` for records currently completed. It is
+  not a completion-date measure.
+- Financial summaries reuse Module 7 completed student booking value and
+  average, and add completed event-order value from the event-order creation
+  cohort. A combined value is provided because bookings and event orders are
+  separate tables, use the same application currency convention, and are
+  filtered to the same selected interval. It is a stored transaction-value
+  total, not verified revenue, settlement, or profit. The database has no
+  currency code or historical regular-price snapshot; verified savings is
+  unavailable.
+- Food supply, collected units, rescue rate, expired available stock,
+  unresolved reservations, no-shows, trends, and quality flags come directly
+  from Module 7 without recomputation here. Rescue rate remains a ratio, not a
+  percentage. Unsupported combined waste, disposal, weight, and environmental
+  metrics remain null/unavailable.
+- Reports expose only aggregate `pending`, `under_review`, `resolved`, and
+  `rejected` counts. Audit analytics expose counts only; descriptions and
+  target details remain private.
+
+Trend series are chart-ready and chronologically ordered. Daily, Monday-start
+weekly, and monthly grouping uses local calendar periods. No absent period is
+filled with zero: the response uses `null` where another series has a period
+but this series has no observed record, and includes a data-quality note.
+Completed-value trends are booking creation cohorts currently marked
+completed. Food-rescue trend points retain the Module 7 pickup-date cohort
+definition, with documented supply and collected units from the same listings.
+
+### AI model monitoring
+
+The model endpoint reports demand and surplus artifacts separately for
+`actual` and `synthetic` registry sources. It reads only `metadata.json` from
+fixed registry directories, validates known fields/version/source/date ranges,
+sample counts, features, baseline/comparison metrics, and demonstration label,
+and checks whether the artifact file exists. It never deserializes joblib
+files, trains a model, returns filesystem paths, or silently substitutes a
+synthetic artifact for an actual artifact. `metadata_valid`,
+`artifact_available`, `availability_status`, and `operational_readiness` are
+separate fields; artifact presence does not certify its binary integrity or
+operational quality. Synthetic metrics are explicitly `demonstration_only`
+and must not be shown as real-world accuracy. Malformed metadata marks only
+that model unavailable; other model cards still return.
+
+Pricing is reported as the configured rule-based policy (time/inventory bands,
+price floor, and forecast switch). Student recommendations report configured
+content-based weighted ranking and cold-start policy; event matching reports
+its evidence-weighted heuristic and bounded candidate policy. These are not
+trained model artifacts, so their training counts and evaluation metrics are
+null, not fabricated.
+
+### Example response shapes
+
+Overview excerpt:
+
+```json
+{
+  "period": {"start_date": "2026-12-01", "end_date": "2026-12-05", "timezone": "Asia/Kolkata"},
+  "current_platform_totals": {
+    "users": {"current_registered_users": 0, "current_users_by_role": {"student": 0, "restaurant_partner": 0, "event_organizer": 0, "admin": 0}},
+    "restaurants": {"current_total_profiles": 0, "current_approval_status_distribution": {"approved": 0, "pending": 0, "rejected": 0, "suspended": 0}},
+    "food_listings": {"current_total_listings": 0, "current_available_quantity_units": 0},
+    "bookings": {"current_total_booking_count": 0, "current_status_distribution": {"pending": 0, "confirmed": 0, "ready_for_pickup": 0, "completed": 0, "cancelled": 0, "no_show": 0}}
+  },
+  "financial_analytics": {"completed_student_booking_value": "0.00", "completed_event_order_value_in_created_cohort": "0.00", "verified_historical_student_savings": null},
+  "data_quality": {"synthetic_platform_records_used": false, "model_artifacts_deserialized": false, "training_performed": false}
+}
+```
+
+Model monitoring excerpt:
+
+```json
+{
+  "model_name": "demand_forecasting",
+  "model_version": "demand-forecast-v1",
+  "model_type": "random_forest",
+  "dataset_source": "synthetic",
+  "artifact_available": true,
+  "metadata_valid": true,
+  "demonstration_only": true,
+  "operational_readiness": "demonstration_only",
+  "baseline_model_type": "historical_mean",
+  "selected_metrics": {"mae": 4.32, "rmse": 5.45, "r2": -0.085, "scored_samples": 109}
+}
+```
+
+The model values above are illustrative. The endpoint returns the validated
+metadata from the local registry rather than these example numbers.
+
+### Authorization and verification
+
+All five endpoints require an administrator role. Unauthenticated users,
+students, restaurant partners, and event organizers are denied. Manual checks:
+
+1. Call each endpoint as an admin with no records and verify supported counts
+   are zero while unsupported metrics remain null.
+2. Add records in every booking/event/quote status and compare current totals
+   with selected creation cohorts; verify cancelled bookings and quotation
+   amounts do not inflate completed transaction value.
+3. Check restaurant pagination and confirm owner contact fields, user emails,
+   hashes, report descriptions, and quotation terms are absent.
+4. Check daily/weekly/monthly trends across an Asia/Kolkata midnight boundary;
+   verify no missing period is represented as a confirmed zero.
+5. Check actual and synthetic model cards separately. Corrupt or remove one
+   metadata/artifact file and confirm only that model reports unavailable.
+   Confirm model binaries are not deserialized and no training starts.
+6. Compare food-rescue figures with Module 7 and verify all database rows are
+   unchanged after each dashboard request.
+
+Module 10 can map the overview sections to KPI cards, trends to charts,
+restaurants to a paginated table, events to the event/quotation panel, and
+models to a monitoring panel. The dashboard should retain each metric's time
+basis, current-status caveat, `null` state, synthetic label, and advisory
+limitations. This module makes no frontend changes.
+
+Limitations: completion timestamps, historical status snapshots, login
+telemetry, payment settlement, actual attendance, and currency codes are not
+stored. Model file presence is checked without testing binary integrity. These
+responses summarize stored operational facts and current states; they are not
+historical snapshots or proof of business outcomes.
