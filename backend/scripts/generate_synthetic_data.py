@@ -27,7 +27,17 @@ def generate(output_dir: Path, rows: int = 500, seed: int = 42) -> tuple[Path, P
     demand = pd.DataFrame({"synthetic": True, "restaurant_id": restaurants, "listing_id": listings, "category": categories, "local_date": dates.date.astype(str), "booking_hour": rng.integers(8, 22, rows), "daily_booked_quantity": rng.poisson(4, rows)})
     regular = rng.uniform(40, 300, rows).round(2)
     discount = (regular * rng.uniform(.6, 1, rows)).round(2)
-    surplus = pd.DataFrame({"synthetic": True, "listing_id": listings, "category": categories, "local_date": dates.date.astype(str), "regular_price": regular, "discounted_price": discount, "discount_percentage": ((regular-discount)/regular*100).round(2), "initial_surplus_quantity": rng.integers(1, 51, rows)})
+    # Surplus demonstration data has a complete daily calendar per restaurant,
+    # allowing date-correct lag features without inventing zero-valued dates.
+    surplus_dates = pd.date_range("2025-01-01", periods=90, freq="D")
+    surplus_records = []
+    for restaurant_id in range(1, 9):
+        base = int(rng.integers(12, 40))
+        for day_index, day in enumerate(surplus_dates):
+            quantity = max(1, int(base + 5 * np.sin(day_index / 7) + rng.normal(0, 3)))
+            surplus_records.append({"synthetic": True, "restaurant_id": restaurant_id,
+                                    "local_date": day.date().isoformat(), "initial_surplus_quantity": quantity})
+    surplus = pd.DataFrame(surplus_records)
     demand_path, surplus_path = output_dir / "synthetic_demand.csv", output_dir / "synthetic_surplus.csv"
     demand.to_csv(demand_path, index=False)
     surplus.to_csv(surplus_path, index=False)

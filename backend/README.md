@@ -297,18 +297,14 @@ since it is a post-booking outcome. This is observed reservation intent, not
 unconstrained demand: stockouts can prevent demand from being recorded, and
 dates with no booking are omitted rather than assumed to be zero-demand days.
 
-The surplus dataset uses each historical `initial_stock` movement's
-`new_quantity` as `initial_surplus_quantity`. Current `available_quantity` and
-later movement outcomes are excluded. Because this schema does not version
-mutable listing prices, categories, or restaurant locations, those fields are
-not included in the `DEMAND_FEATURES` or `SURPLUS_FEATURES` input whitelists.
-Booking hour is retained as descriptive timing context in the daily demand
-frame, not an input, because observed booking times occur during the target
-day. Discount percentage is calculated as context in the surplus frame but is
-not a safe historical model input until price snapshots exist. Calendar values
-are derived in Asia/Kolkata while timestamps remain timezone-aware. Both builders
-return prepared frames for future model development; this module does not
-persist real extracts or train models automatically.
+The surplus dataset aggregates each historical `initial_stock` movement's
+`new_quantity` by restaurant and local date. Current `available_quantity` and
+later movement outcomes are excluded. Mutable listing fields are not model
+inputs. Booking hour is retained as descriptive timing context in the daily
+demand frame, not an input, because observed booking times occur during the
+target day. Calendar values are derived in Asia/Kolkata while timestamps remain
+timezone-aware. The module does not persist real extracts or train models
+automatically.
 
 Run the focused ML preparation tests alongside the existing test suite:
 
@@ -416,6 +412,73 @@ the selected artifact at training time:
   }
 }
 ```
+
+## Phase 3, Module 3: Surplus quantity prediction
+
+Train separately from either source (from `backend`):
+
+```powershell
+python -m scripts.train_surplus_model --source actual
+python -m scripts.train_surplus_model --source synthetic
+```
+
+Actual training reads `initial_stock` movements and uses their `new_quantity`,
+joined to the listing's restaurant, converted to Asia/Kolkata local dates, then
+summed per restaurant/day. Movement IDs are deduplicated. Booking reservations,
+cancellations, manual adjustments, current `available_quantity`, and mutable
+listing fields are excluded. Missing calendar days stay unknown. The target is
+listed initial supply only; it is neither total restaurant food waste nor
+unlisted surplus. Empty or sparse actual history exits as `insufficient_data`;
+no synthetic values are inserted into PostgreSQL.
+
+The seeded Random Forest is compared with a restaurant weekday historical mean
+on a chronological holdout using recursive multi-day forecasts. Predictions,
+never held-out future actuals, feed later lag features. Lag and rolling features
+require all seven immediately preceding calendar dates to be known. The model
+with lower held-out MAE is selected (baseline wins ties); MAE, RMSE, and R²
+(when defined) are reported. Synthetic scores demonstrate pipeline behavior,
+not real accuracy. Artifacts are kept separately at
+`ml_artifacts/surplus/{actual,synthetic}/`, isolated from demand artifacts.
+
+Both endpoints require a bearer token. Partners can access their own restaurant
+only; admins can access any existing restaurant; students and event organizers
+are forbidden. Source defaults to actual, and synthetic must be requested
+explicitly:
+
+```text
+GET /ai/surplus/forecast?restaurant_id=12&start_date=YYYY-MM-DD&horizon=7&source=actual
+GET /ai/surplus/model-info?restaurant_id=12&source=actual
+```
+
+The forecast response includes `dataset_source`, `demonstration_only`, model
+metadata, an advisory note, and daily `predicted_surplus_quantity` values. The
+horizon is 1–30 days; the start date must be today or later in Asia/Kolkata.
+Missing models return 503, insufficient history returns 409, unknown restaurants
+return 404, and invalid parameters return 422. Predictions are nonnegative,
+advisory only, and never modify inventory or create food listings.
+
+Example response shape (values are illustrative):
+
+```json
+{
+  "restaurant_id": 12,
+  "start_date": "YYYY-MM-DD",
+  "horizon": 2,
+  "dataset_source": "synthetic",
+  "demonstration_only": true,
+  "advisory_note": "Estimate of listed initial-stock supply only; not total food waste or unlisted surplus. Does not change inventory or create listings.",
+  "model": { "model_version": "surplus-forecast-v1", "model_type": "random_forest" },
+  "forecasts": [
+    { "date": "YYYY-MM-DD", "predicted_surplus_quantity": 24.5 },
+    { "date": "YYYY-MM-DD", "predicted_surplus_quantity": 25.1 }
+  ]
+}
+```
+
+If training reports insufficient data, inspect initial-stock movement coverage
+and allow at least seven consecutive daily observations plus enough dates for
+a chronological evaluation. Synthetic data is generated by
+`python -m scripts.generate_synthetic_data` and marked as demonstration data.
 
 Troubleshooting: run `python -m scripts.check_dataset` to inspect actual source
 counts. If actual training reports insufficient history, collect more real

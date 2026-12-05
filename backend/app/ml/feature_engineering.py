@@ -10,7 +10,7 @@ from app.ml.preprocessing import LOCAL_TZ, preprocess_tables
 # Mutable listing/restaurant fields are not historically versioned, so they are
 # excluded from these inputs even though discount metadata is calculated below.
 DEMAND_FEATURES = ["listing_id", "day_of_week", "month", "is_weekend"]
-SURPLUS_FEATURES = ["listing_id", "day_of_week", "month", "is_weekend"]
+SURPLUS_FEATURES = ["restaurant_id", "day_of_week", "month", "is_weekend", "lag_1", "lag_7", "rolling_mean_7"]
 
 
 def add_calendar_features(frame: pd.DataFrame, timestamp_col: str) -> pd.DataFrame:
@@ -55,23 +55,28 @@ def prepare_demand_dataset(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
 
 
 def prepare_surplus_dataset(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
-    """One row per historical opening-stock movement; target is its new_quantity.
-
-    `available_quantity` and all booking/movement outcomes after opening stock
-    are excluded. The opening movement's quantity is used as target, never the
-    listing's current stock value.
-    """
+    """Restaurant/day listed surplus, based only on opening-stock movements."""
     data = preprocess_tables(tables)
     movements = data["inventory_movements"]
+    columns = ["restaurant_id", "local_date", "day_of_week", "month", "is_weekend", "initial_surplus_quantity"]
     if movements.empty:
-        return pd.DataFrame(columns=[*SURPLUS_FEATURES, "initial_surplus_quantity", "local_date"])
+        return pd.DataFrame(columns=columns)
     initial = movements.loc[movements["movement_type"] == "initial_stock"].copy()
     if initial.empty:
-        return pd.DataFrame(columns=[*SURPLUS_FEATURES, "initial_surplus_quantity", "local_date"])
+        return pd.DataFrame(columns=columns)
+    # Movement IDs are the canonical deduplication key. Exact duplicate exports
+    # without an ID are also removed; separate valid IDs remain separate listings.
+    if "movement_id" in initial:
+        identified = initial["movement_id"].notna()
+        initial = pd.concat([initial.loc[identified].drop_duplicates("movement_id"), initial.loc[~identified].drop_duplicates()], ignore_index=True)
     initial = add_calendar_features(initial, "created_at")
-    initial["initial_surplus_quantity"] = initial["new_quantity"]
-    listings = data["food_listings"][["listing_id", "restaurant_id", "category", "regular_price", "discounted_price"]].drop_duplicates("listing_id")
-    restaurants = data["restaurants"][["restaurant_id", "campus_location"]].drop_duplicates("restaurant_id")
-    result = initial.merge(listings, on="listing_id", how="left").merge(restaurants, on="restaurant_id", how="left")
-    result["discount_percentage"] = ((result.regular_price - result.discounted_price) / result.regular_price.replace({0: pd.NA}) * 100).where(result.regular_price > 0)
-    return result[["listing_id", "day_of_week", "month", "is_weekend", "regular_price", "discounted_price", "discount_percentage", "initial_surplus_quantity", "local_date"]]
+    listings = data["food_listings"][["listing_id", "restaurant_id"]].dropna(subset=["listing_id", "restaurant_id"]).drop_duplicates("listing_id")
+    result = initial.merge(listings, on="listing_id", how="inner")
+    result["initial_surplus_quantity"] = result["new_quantity"]
+    result = result.dropna(subset=["restaurant_id", "local_date", "initial_surplus_quantity"])
+    result = result[result.initial_surplus_quantity >= 0]
+    grouped = result.groupby(["restaurant_id", "local_date"], as_index=False).agg(initial_surplus_quantity=("initial_surplus_quantity", "sum"))
+    grouped["day_of_week"] = pd.to_datetime(grouped.local_date).dt.dayofweek
+    grouped["month"] = pd.to_datetime(grouped.local_date).dt.month
+    grouped["is_weekend"] = (grouped.day_of_week >= 5).astype(int)
+    return grouped[columns].sort_values(["restaurant_id", "local_date"]).reset_index(drop=True)
