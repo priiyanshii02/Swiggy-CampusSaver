@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import EventStatusBadge from "../components/EventStatusBadge";
 import Navbar from "../components/Navbar";
 import { cancelEvent, getEvent, updateEventStatus } from "../services/api";
+import EventRestaurantMatches from "../components/ai/EventRestaurantMatches";
 
 const statusActions = {
   draft: [["open", "Open event"]],
@@ -166,6 +167,7 @@ function EventDetails() {
                 </button>
               )}
             </div>
+            <EventRestaurantMatches event={event} />
           </article>
         )}
       </main>

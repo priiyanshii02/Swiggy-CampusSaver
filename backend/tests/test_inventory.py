@@ -1,5 +1,5 @@
 import unittest
-from datetime import time
+from datetime import date, time, timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException
@@ -95,6 +95,7 @@ class RestaurantInventoryRouteTests(unittest.TestCase):
             available_quantity=quantity,
             regular_price=Decimal("10.00"),
             discounted_price=Decimal("6.00"),
+            pickup_date=date.today() + timedelta(days=2),
             pickup_start_time=time(11, 0),
             pickup_end_time=time(14, 0),
             location="North Hall",

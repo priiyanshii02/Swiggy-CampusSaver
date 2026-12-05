@@ -1,3 +1,5 @@
+import { studentRegistrationPayload } from "../utils/registrationValidation";
+
 const API_BASE_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:8000"
 ).replace(/\/+$/, "");
@@ -46,7 +48,15 @@ const request = async (url, options = {}, authenticated = true) => {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const response = await fetch(url, { ...options, headers });
+  let response;
+  try {
+    response = await fetch(url, { ...options, headers });
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    const networkError = new Error("Could not reach CampusSaver. Check your connection and try again.");
+    networkError.kind = "network";
+    throw networkError;
+  }
   if (response.status === 204) return null;
 
   const contentType = response.headers.get("content-type") || "";
@@ -55,7 +65,14 @@ const request = async (url, options = {}, authenticated = true) => {
     : null;
 
   if (!response.ok) {
-    throw new Error(getErrorMessage(payload, "Request failed. Please try again."));
+    const error = new Error(getErrorMessage(payload, `Request failed (${response.status}). Please try again.`));
+    error.status = response.status;
+    error.kind = response.status === 401 ? "authentication"
+      : response.status === 403 ? "authorization"
+        : response.status === 404 ? "not_found"
+          : response.status === 422 ? "validation"
+            : response.status === 503 ? "unavailable" : "request";
+    throw error;
   }
 
   return payload;
@@ -85,10 +102,23 @@ export const loginUser = async (email, password) => {
   );
 };
 
+export const registerUser = async ({ full_name, email, phone, password }) =>
+  request(
+    `${API_BASE_URL}/auth/register`,
+    {
+      method: "POST",
+      body: JSON.stringify(studentRegistrationPayload({ full_name, email, phone, password })),
+    },
+    false,
+  );
+
 export const getRestaurantListings = (listingStatus = "all") =>
   request(
     `${LISTINGS_URL}?listing_status=${encodeURIComponent(listingStatus)}`,
   );
+
+export const getMyRestaurantProfile = (signal) =>
+  request(`${API_BASE_URL}/api/restaurant/profile`, { signal });
 
 export const getRestaurantListing = (listingId) =>
   request(`${LISTINGS_URL}/${encodeURIComponent(listingId)}`);
@@ -398,3 +428,36 @@ export const createReport = (report) =>
     method: "POST",
     body: JSON.stringify(report),
   });
+
+export const getDemandForecast = (filters, signal) =>
+  request(`${API_BASE_URL}/ai/demand/forecast${queryString(filters)}`, { signal });
+export const getDemandModelInfo = (filters, signal) =>
+  request(`${API_BASE_URL}/ai/demand/model-info${queryString(filters)}`, { signal });
+export const getSurplusForecast = (filters, signal) =>
+  request(`${API_BASE_URL}/ai/surplus/forecast${queryString(filters)}`, { signal });
+export const getSurplusModelInfo = (filters, signal) =>
+  request(`${API_BASE_URL}/ai/surplus/model-info${queryString(filters)}`, { signal });
+export const getPricingRecommendation = (listingId, signal) =>
+  request(`${API_BASE_URL}/ai/pricing/recommendation/${encodeURIComponent(listingId)}`, { signal });
+export const getStudentRecommendations = (filters = {}, signal) =>
+  request(`${API_BASE_URL}/ai/recommendations/student${queryString(filters)}`, { signal });
+export const getEventRestaurantMatches = (eventId, filters = {}, signal) =>
+  request(`${API_BASE_URL}/ai/events/${encodeURIComponent(eventId)}/restaurant-matches${queryString(filters)}`, { signal });
+export const getWasteSummary = (filters = {}, signal) =>
+  request(`${API_BASE_URL}/ai/analytics/waste/summary${queryString(filters)}`, { signal });
+export const getRestaurantWasteSummary = (restaurantId, filters = {}, signal) =>
+  request(`${API_BASE_URL}/ai/analytics/waste/restaurants/${encodeURIComponent(restaurantId)}${queryString(filters)}`, { signal });
+export const getWasteTrends = (filters = {}, signal) =>
+  request(`${API_BASE_URL}/ai/analytics/waste/trends${queryString(filters)}`, { signal });
+export const getRestaurantWasteTrends = (restaurantId, filters = {}, signal) =>
+  request(`${API_BASE_URL}/ai/analytics/waste/restaurants/${encodeURIComponent(restaurantId)}/trends${queryString(filters)}`, { signal });
+export const getAdminAnalyticsOverview = (filters = {}, signal) =>
+  request(`${API_BASE_URL}/ai/analytics/admin/overview${queryString(filters)}`, { signal });
+export const getAdminAnalyticsTrends = (filters = {}, signal) =>
+  request(`${API_BASE_URL}/ai/analytics/admin/trends${queryString(filters)}`, { signal });
+export const getAdminAnalyticsRestaurants = (filters = {}, signal) =>
+  request(`${API_BASE_URL}/ai/analytics/admin/restaurants${queryString(filters)}`, { signal });
+export const getAdminAnalyticsEvents = (filters = {}, signal) =>
+  request(`${API_BASE_URL}/ai/analytics/admin/events${queryString(filters)}`, { signal });
+export const getAdminAnalyticsModels = (signal) =>
+  request(`${API_BASE_URL}/ai/analytics/admin/models`, { signal });

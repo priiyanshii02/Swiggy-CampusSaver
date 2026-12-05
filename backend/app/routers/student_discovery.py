@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from sqlalchemy import case, func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.dependencies import require_role
@@ -13,6 +13,7 @@ from app.database.connection import get_db
 from app.models.listing import FoodListing
 from app.models.restaurant import RestaurantProfile
 from app.models.user import User
+from app.services.pickup_schedule import campus_now
 from app.schemas.student import (
     StudentFoodCategories,
     StudentFoodListingPage,
@@ -30,12 +31,22 @@ DISCOVERABLE_STATUSES = ("published", "available")
 SortOrder = Literal["price_asc", "price_desc", "newest", "discount_desc"]
 
 
+def _not_expired_filter():
+    local_now = campus_now()
+    return or_(
+        FoodListing.pickup_date.is_(None),
+        FoodListing.pickup_date > local_now.date(),
+        and_(FoodListing.pickup_date == local_now.date(), FoodListing.pickup_end_time > local_now.time().replace(tzinfo=None)),
+    )
+
+
 def _discovery_query(db: Session):
     return (
         db.query(FoodListing)
         .join(FoodListing.restaurant)
         .options(joinedload(FoodListing.restaurant))
         .filter(FoodListing.status.in_(DISCOVERABLE_STATUSES))
+        .filter(_not_expired_filter())
     )
 
 
@@ -63,6 +74,7 @@ def _listing_response(listing: FoodListing) -> StudentFoodListingResponse:
             "available_quantity",
             "regular_price",
             "discounted_price",
+            "pickup_date",
             "pickup_start_time",
             "pickup_end_time",
             "location",
@@ -238,6 +250,7 @@ def get_student_categories(
         .filter(
             FoodListing.status.in_(DISCOVERABLE_STATUSES),
             FoodListing.available_quantity > 0,
+            _not_expired_filter(),
         )
         .distinct()
         .order_by(FoodListing.category)

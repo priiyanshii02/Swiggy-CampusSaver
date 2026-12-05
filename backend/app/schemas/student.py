@@ -1,4 +1,4 @@
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Literal
 
@@ -14,6 +14,7 @@ class StudentFoodListingResponse(BaseModel):
     available_quantity: int
     regular_price: Decimal
     discounted_price: Decimal
+    pickup_date: date | None
     pickup_start_time: time
     pickup_end_time: time
     location: str

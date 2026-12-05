@@ -4,61 +4,55 @@ import Navbar from "../components/Navbar";
 import { getAdminUsers, updateAdminUserStatus } from "../services/api";
 
 function AdminUsers() {
-  const [data, setData] = useState(null);
   const [q, setQ] = useState("");
+  const [appliedQ, setAppliedQ] = useState("");
   const [role, setRole] = useState("");
   const [accountStatus, setAccountStatus] = useState("");
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
+  const [reload, setReload] = useState(0);
   const [savingId, setSavingId] = useState(null);
-  const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const load = (signal) => {
-    setLoading(true);
+  const requestKey = JSON.stringify([appliedQ, role, accountStatus, page, reload]);
+  const [request, setRequest] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
     getAdminUsers({
-      q: q || undefined,
+      q: appliedQ || undefined,
       role: role || undefined,
       account_status: accountStatus || undefined,
       page,
       page_size: 10,
-    }, signal)
-      .then(setData)
-      .catch((requestError) => {
-        if (requestError.name !== "AbortError") setError(requestError.message);
-      })
-      .finally(() => {
-        if (!signal?.aborted) setLoading(false);
-      });
-  };
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setError("");
-    load(controller.signal);
+    }, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setRequest({ key: requestKey, data: result });
+    }).catch((requestError) => {
+      if (!controller.signal.aborted && requestError.name !== "AbortError") setRequest({ key: requestKey, error: requestError });
+    });
     return () => controller.abort();
-  }, [page, role, accountStatus]);
+  }, [appliedQ, role, accountStatus, page, reload, requestKey]);
+  const currentRequest = request?.key === requestKey ? request : null;
+  const data = currentRequest?.data;
+  const error = currentRequest?.error?.message || "";
+  const loading = currentRequest === null;
 
   const submitSearch = (event) => {
     event.preventDefault();
     setPage(1);
-    const controller = new AbortController();
-    setError("");
-    load(controller.signal);
+    if (appliedQ === q && page === 1) setReload((value) => value + 1);
+    else setAppliedQ(q);
   };
 
   const toggleStatus = async (user) => {
     if (!window.confirm(`${user.is_active ? "Deactivate" : "Activate"} ${user.full_name}?`)) return;
     setSavingId(user.id);
-    setError("");
     setNotice("");
     try {
       await updateAdminUserStatus(user.id, !user.is_active);
       setNotice(`Account status updated for ${user.full_name}.`);
-      const controller = new AbortController();
-      load(controller.signal);
+      setReload((value) => value + 1);
     } catch (requestError) {
-      setError(requestError.message);
+      setNotice("");
+      setRequest({ key: requestKey, error: requestError });
     } finally {
       setSavingId(null);
     }

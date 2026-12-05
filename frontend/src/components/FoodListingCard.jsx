@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { formatDateOnly } from "../utils/formatters";
 
 const formatPrice = (value) =>
   new Intl.NumberFormat("en-IN", {
@@ -86,6 +87,10 @@ function FoodListingCard({ listing }) {
         </div>
 
         <dl className="grid grid-cols-2 gap-3 text-sm">
+          <div>
+            <dt className="text-slate-500">Pickup date</dt>
+            <dd className="font-semibold text-slate-800">{formatDateOnly(listing.pickup_date)}</dd>
+          </div>
           <div>
             <dt className="text-slate-500">Quantity</dt>
             <dd className="font-semibold text-slate-800">

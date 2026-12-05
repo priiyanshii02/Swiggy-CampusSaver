@@ -74,6 +74,8 @@ def _get_owned_listing(
 
 def _values_from_payload(payload: FoodListingCreate | FoodListingUpdate) -> dict:
     values = payload.model_dump()
+    if isinstance(payload, FoodListingUpdate) and "pickup_date" not in payload.model_fields_set:
+        values.pop("pickup_date", None)
     values["image_url"] = (
         str(payload.image_url)
         if payload.image_url is not None

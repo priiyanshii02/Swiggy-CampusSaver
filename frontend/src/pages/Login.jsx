@@ -1,6 +1,6 @@
 
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { loginUser } from "../services/api";
 
 function Login() {
@@ -22,17 +22,15 @@ function Login() {
       localStorage.setItem("access_token", data.access_token);
       localStorage.setItem("user", JSON.stringify(data.user));
 
-  if (data.user.role === "admin") {
-  navigate("/admin-dashboard");
-} else if (data.user.role === "student") {
-  navigate("/student-dashboard");
-} else if (data.user.role === "restaurant_partner") {
-  navigate("/restaurant-dashboard");
-} else if (data.user.role === "event_organizer") {
-  navigate("/event-dashboard");
-} else {
-  setMessage("Your dashboard is not available yet.");
-}
+      const dashboards = {
+        admin: "/admin-dashboard",
+        student: "/student-dashboard",
+        restaurant_partner: "/restaurant-dashboard",
+        event_organizer: "/event-dashboard",
+      };
+      const destination = dashboards[data.user.role];
+      if (destination) navigate(destination);
+      else setMessage("Your dashboard is not available yet.");
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -47,6 +45,7 @@ function Login() {
           Swiggy CampusSaver
         </h1>
 
+        <Link to="/" className="mt-4 block text-center text-sm font-semibold text-orange-700 hover:text-orange-800">← Back to home</Link>
         <p className="mt-2 text-center text-gray-500">
           Welcome back! Please login.
         </p>
@@ -90,16 +89,14 @@ function Login() {
         </form>
 
         {message && (
-          <p className="mt-4 text-center text-sm font-medium text-orange-600">
+          <p role="alert" className="mt-4 text-center text-sm font-medium text-orange-700">
             {message}
           </p>
         )}
 
         <p className="mt-6 text-center text-sm text-gray-500">
           Don't have an account?{" "}
-          <span className="font-semibold text-orange-600">
-            Register
-          </span>
+          <Link to="/register" className="font-semibold text-orange-600 hover:text-orange-700">Register</Link>
         </p>
       </div>
     </div>

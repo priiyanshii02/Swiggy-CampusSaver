@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, status
-from sqlalchemy import func, update
+from sqlalchemy import and_, func, or_, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 
@@ -14,6 +14,7 @@ from app.models.user import User
 from app.schemas.campus import BookingCreate
 from app.schemas.student_booking import StudentBookingResponse
 from app.services.inventory import record_inventory_movement
+from app.services.pickup_schedule import campus_now, pickup_deadline_expired
 
 
 router = APIRouter(
@@ -57,6 +58,7 @@ def _booking_response(booking: Booking) -> StudentBookingResponse:
         pickup_location=listing.location,
         pickup_start_time=listing.pickup_start_time,
         pickup_end_time=listing.pickup_end_time,
+        pickup_date=listing.pickup_date,
     )
 
 
@@ -92,12 +94,20 @@ def create_student_booking(
     db: Session = Depends(get_db),
 ):
     try:
+        local_now = campus_now()
+        pickup_not_expired = or_(
+            FoodListing.pickup_date.is_(None),
+            FoodListing.pickup_date > local_now.date(),
+            and_(FoodListing.pickup_date == local_now.date(),
+                 FoodListing.pickup_end_time > local_now.time().replace(tzinfo=None)),
+        )
         reservation = db.execute(
             update(FoodListing)
             .where(
                 FoodListing.id == booking_data.listing_id,
                 FoodListing.status.in_(BOOKABLE_STATUSES),
                 FoodListing.available_quantity >= booking_data.quantity,
+                pickup_not_expired,
             )
             .values(
                 available_quantity=(
@@ -124,6 +134,11 @@ def create_student_booking(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="This food listing is no longer available for booking",
                 )
+            if pickup_deadline_expired(listing.pickup_date, listing.pickup_end_time):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This food listing's pickup window has expired",
+                )
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Requested quantity exceeds available stock",
@@ -139,6 +154,11 @@ def create_student_booking(
         previous_quantity = listing.available_quantity + booking_data.quantity
         if listing.available_quantity == 0:
             listing.status = "sold_out"
+        if pickup_deadline_expired(listing.pickup_date, listing.pickup_end_time):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This food listing's pickup window has expired",
+            )
         if (
             listing.pickup_start_time is None
             or listing.pickup_end_time is None

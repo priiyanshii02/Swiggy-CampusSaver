@@ -1,6 +1,7 @@
 from fastapi import HTTPException, status
 
 from app.models.listing import FoodListing
+from app.services.pickup_schedule import validate_pickup_schedule
 
 
 def validate_publishable_listing(listing: FoodListing) -> None:
@@ -22,6 +23,13 @@ def validate_publishable_listing(listing: FoodListing) -> None:
         or listing.pickup_end_time <= listing.pickup_start_time
     ):
         missing_fields.append("pickup end time must be after pickup start time")
+    if listing.pickup_date is None:
+        missing_fields.append("pickup date is required before publishing")
+    elif listing.pickup_start_time is not None and listing.pickup_end_time is not None:
+        try:
+            validate_pickup_schedule(listing.pickup_date, listing.pickup_start_time, listing.pickup_end_time)
+        except ValueError as exc:
+            missing_fields.append(str(exc))
     if (
         not listing.food_safety_information
         or not listing.food_safety_information.strip()

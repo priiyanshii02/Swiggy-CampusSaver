@@ -6,9 +6,17 @@
 
 # Python
 venv/
+.venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Generated ML data and model artifacts
+backend/datasets/**/*.csv
+backend/datasets/**/*.parquet
+backend/datasets/**/*.json
+backend/ml_artifacts/**
+!backend/ml_artifacts/.gitkeep
 
 # Node
 node_modules/
@@ -25,3 +33,7 @@ Thumbs.db
 
 # Logs
 *.log
+backend/evaluation_reports/actual/*
+backend/evaluation_reports/synthetic/*
+!backend/evaluation_reports/actual/.gitkeep
+!backend/evaluation_reports/synthetic/.gitkeep

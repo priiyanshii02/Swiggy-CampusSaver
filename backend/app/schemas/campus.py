@@ -73,6 +73,13 @@ class RestaurantProfileResponse(ORMResponse):
     created_at: datetime | None
 
 
+class MyRestaurantProfileResponse(BaseModel):
+    restaurant_id: int
+    restaurant_name: str
+    campus_location: str
+    approval_status: Literal["pending", "approved", "rejected", "suspended"]
+
+
 class FoodListingCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -82,6 +89,7 @@ class FoodListingCreate(BaseModel):
     available_quantity: int = Field(ge=0)
     regular_price: Decimal = Field(ge=0, max_digits=10, decimal_places=2)
     discounted_price: Decimal = Field(ge=0, max_digits=10, decimal_places=2)
+    pickup_date: date | None = None
     pickup_start_time: time
     pickup_end_time: time
     location: str = Field(min_length=1, max_length=255)
@@ -100,8 +108,8 @@ class FoodListingCreate(BaseModel):
     def validate_prices_and_pickup_window(self):
         if self.discounted_price > self.regular_price:
             raise ValueError("discounted_price cannot exceed regular_price")
-        if self.pickup_start_time >= self.pickup_end_time:
-            raise ValueError("pickup_start_time must precede pickup_end_time")
+        from app.services.pickup_schedule import validate_pickup_schedule
+        validate_pickup_schedule(self.pickup_date, self.pickup_start_time, self.pickup_end_time)
         return self
 
 
@@ -119,6 +127,7 @@ class FoodListingResponse(ORMResponse):
     available_quantity: int
     regular_price: Decimal
     discounted_price: Decimal
+    pickup_date: date | None
     pickup_start_time: time
     pickup_end_time: time
     location: str

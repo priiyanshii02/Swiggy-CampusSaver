@@ -1,5 +1,5 @@
 import unittest
-from datetime import time
+from datetime import date, time, timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException
@@ -78,6 +78,7 @@ class RestaurantListingRouteTests(unittest.TestCase):
             "available_quantity": 3,
             "regular_price": Decimal("12.00"),
             "discounted_price": Decimal("8.00"),
+            "pickup_date": date.today() + timedelta(days=2),
             "pickup_start_time": time(12, 0),
             "pickup_end_time": time(14, 0),
             "location": "North campus pickup counter",
@@ -201,6 +202,25 @@ class RestaurantListingRouteTests(unittest.TestCase):
         values["restaurant_id"] = self.other_restaurant.id
         with self.assertRaises(ValueError):
             FoodListingCreate(**values)
+
+    def test_draft_can_omit_pickup_date_but_cannot_be_published_until_updated(self):
+        listing = self._create_listing(pickup_date=None)
+        self.assertIsNone(listing.pickup_date)
+        with self.assertRaises(HTTPException) as error:
+            publish_food_listing(listing.id, current_user=self.partner, db=self.db)
+        self.assertEqual(error.exception.status_code, 422)
+        updated = update_food_listing(FoodListingUpdate(**self._payload(pickup_date=date.today() + timedelta(days=1))),
+            listing.id, current_user=self.partner, db=self.db)
+        self.assertEqual(updated.pickup_date, date.today() + timedelta(days=1))
+
+    def test_update_omitting_pickup_date_preserves_existing_date(self):
+        listing = self._create_listing()
+        expected_date = listing.pickup_date
+        values = self._payload(description="Change without changing schedule")
+        values.pop("pickup_date")
+        updated = update_food_listing(FoodListingUpdate(**values), listing.id,
+            current_user=self.partner, db=self.db)
+        self.assertEqual(updated.pickup_date, expected_date)
 
 
 if __name__ == "__main__":
