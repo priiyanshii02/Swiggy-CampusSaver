@@ -708,3 +708,116 @@ than historical snapshots; candidate processing is capped at 500 per filtered
 request; and sparse actual booking data can limit personalization quality.
 Collaborative filtering could be evaluated later when sufficient privacy-safe
 interaction volume exists, but this module does not implement it.
+
+## Phase 3 Module 6: Event Restaurant Matching
+
+`GET /ai/events/{event_id}/restaurant-matches` ranks approved restaurants for an
+open, future campus event owned by the authenticated event organizer. It is a
+read-only advisory endpoint. Draft/closed/past events and events with an
+accepted event order are rejected; another organizer's event returns 404.
+Restaurant partners, students, and administrators do not have access.
+
+The bounded candidate pool includes up to 300 approved restaurants, ordered by
+name and ID. Optional `campus_location` and `restaurant_id` parameters filter
+the pool. `limit` is 1–50 and `offset` is 0–10000. Response counts distinguish
+eligible restaurants from the bounded ranked pool.
+
+Component weights are food text 30%, current-event budget 25%, capacity
+evidence 20%, normalized campus name 15%, and completed prior event order
+volume 10%. Food text uses TF-IDF cosine similarity with keyword Jaccard
+fallback; menu/listing text indicates textual overlap only. Budget scores use
+only an active, scope-checked quote for this event. The quote total must agree
+with unit price, quantity, and charges, and its request must match the event,
+organizer, restaurant, date, and attendee count. Per-item budget comparison is
+available only when the offer covers all requested item quantities. Numeric
+prices use the application's shared currency convention because no currency
+code is stored.
+
+Capacity uses an explicit compatible current-event offer or a per-person offer
+from a completed past event order. Historical quantities show past evidence,
+not future availability. Current food listing stock is not used as catering
+capacity. Location matches only normalized exact campus names. Past performance
+is completed event order volume, available after three records and normalized
+as `min(completed_orders / 5, 1)`; it is not a success rate or reliability
+rating. Cancelled orders are excluded because records do not show who was
+responsible. Text similarity does not verify dietary capability, food safety,
+delivery coverage, or availability.
+
+Available weighted components are renormalized to produce the 0–100 matching
+score. Evidence coverage is the available weight divided by all configured
+weight. Sorting uses `matching score × evidence coverage`, then matching
+score, restaurant name, and ID. This adjustment is a ranking heuristic, not a
+probability. Missing budget/capacity evidence remains unknown; it does not
+invent a price or capacity. Only quotations associated with the requested
+event are returned. Historical data contributes counts and per-person quantity
+evidence, never historical prices. Synthetic forecasts are not used. The
+endpoint never changes prices, listings, bookings, or event orders.
+
+Example request:
+
+```text
+GET /ai/events/42/restaurant-matches?campus_location=North&limit=10&offset=0
+```
+
+Example response shape (illustrative):
+
+```json
+{
+  "event_id": 42,
+  "event_name": "Vegetarian lunch",
+  "event_date": "2026-12-08",
+  "event_status": "open",
+  "event_budget": "1000.00",
+  "expected_attendees": 20,
+  "budget_per_attendee": "50.00",
+  "campus_location": "North Campus",
+  "total_eligible_candidates": 1,
+  "total_ranked_candidates": 1,
+  "limit": 10,
+  "offset": 0,
+  "returned": 1,
+  "candidate_limit": 300,
+  "candidate_count": 1,
+  "matching_timestamp": "2026-12-05T16:00:00+05:30",
+  "advisory_information": "Matches are evidence-based ranking suggestions, not confirmed catering availability, dietary compliance, food safety, or guaranteed delivery.",
+  "matching_policy": "Sort by matching score × evidence coverage, then matching score, then restaurant name and ID. The evidence adjustment is a ranking heuristic, not a probability.",
+  "matches": [{
+    "restaurant_id": 9,
+    "restaurant_name": "Campus Cafe",
+    "description": "Vegetarian rice meals",
+    "campus_location": "North Campus",
+    "matching_score": 54.0,
+    "evidence_coverage": 0.45,
+    "evidence_adjusted_rank": 24.3,
+    "component_scores": {"food_compatibility": 0.31, "campus_location_compatibility": 1.0},
+    "ranking_strategy": "evidence_weighted",
+    "food_similarity_method": "tfidf_cosine",
+    "food_safety_or_dietary_capability_verified": false,
+    "budget_compatibility_status": "unknown",
+    "selected_budget_quote_id": null,
+    "current_event_quotations": [],
+    "capacity_evidence_status": "unknown",
+    "capacity_evidence_quantity": null,
+    "capacity_evidence_unit": null,
+    "capacity_evidence_note": "Current bulk-order capacity requires confirmation.",
+    "historical_performance": {"completed_order_count": 0, "minimum_sample_count": 3, "score": null, "interpretation": "Past completed-order volume only; no cancellation responsibility or reliability rate is recorded."},
+    "matching_reasons": ["Normalized campus locations match; delivery coverage is not guaranteed."],
+    "missing_evidence": ["No valid, scope-compatible current-event price is available; affordability is unknown.", "Current bulk-order capacity requires confirmation."],
+    "advisory_only": true
+  }]
+}
+```
+
+Manual verification: request matches as an organizer for an owned open future
+event, then try another organizer's event and a student account. Confirm that
+an approved restaurant without historical data remains eligible, missing price
+and capacity remain unknown, and only a matching active quote for this event
+appears. Compare listing, quotation, booking, and event-order records before
+and after; the endpoint should not modify them.
+
+Limitations: candidate ranking examines at most 300 restaurants per request;
+menu similarity is not dietary or food-safety verification; historical order
+counts lack outcome attribution; and the application stores no currency code.
+Module 10 frontend work should add an organizer event-match view showing the
+score, evidence coverage, reasons, unknown evidence, advisory limitations, and
+links to existing quote workflows. No frontend changes are included here.
