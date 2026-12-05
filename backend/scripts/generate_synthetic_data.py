@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date, timedelta
 from pathlib import Path
 import sys
 
@@ -19,7 +20,9 @@ def generate(output_dir: Path, rows: int = 500, seed: int = 42) -> tuple[Path, P
         raise ValueError("rows must be at least 1")
     rng = np.random.default_rng(seed)
     output_dir.mkdir(parents=True, exist_ok=True)
-    start = pd.Timestamp("2025-01-01", tz="Asia/Kolkata")
+    # Keep examples forecastable today while retaining deterministic values for
+    # a fixed seed and evaluation date. This data remains synthetic and local.
+    start = pd.Timestamp(date.today() - timedelta(days=89), tz="Asia/Kolkata")
     dates = start + pd.to_timedelta(rng.integers(0, 90, rows), unit="D")
     listings = rng.integers(1, 31, rows)
     restaurants = rng.integers(1, 9, rows)
@@ -29,7 +32,7 @@ def generate(output_dir: Path, rows: int = 500, seed: int = 42) -> tuple[Path, P
     discount = (regular * rng.uniform(.6, 1, rows)).round(2)
     # Surplus demonstration data has a complete daily calendar per restaurant,
     # allowing date-correct lag features without inventing zero-valued dates.
-    surplus_dates = pd.date_range("2025-01-01", periods=90, freq="D")
+    surplus_dates = pd.date_range(start.date(), periods=90, freq="D")
     surplus_records = []
     for restaurant_id in range(1, 9):
         base = int(rng.integers(12, 40))

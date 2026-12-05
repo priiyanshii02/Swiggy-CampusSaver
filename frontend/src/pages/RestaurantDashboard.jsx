@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import Navbar from "../components/Navbar";
 import {
   createRestaurantListing,
+  getPricingRecommendation,
   getRestaurantListing,
   getRestaurantListings,
   pauseRestaurantListing,
@@ -10,6 +11,8 @@ import {
   resumeRestaurantListing,
   updateRestaurantListing,
 } from "../services/api";
+import { formatDateOnly, localBusinessDate } from "../utils/formatters";
+import { canApplyPricingRecommendation } from "../utils/aiPresentation";
 
 const categories = [
   ["meals", "Meals"],
@@ -28,6 +31,7 @@ const emptyForm = () => ({
   available_quantity: "1",
   regular_price: "",
   discounted_price: "",
+  pickup_date: "",
   pickup_start_time: "",
   pickup_end_time: "",
   location: "",
@@ -42,6 +46,7 @@ const formFromListing = (listing) => ({
   available_quantity: String(listing.available_quantity ?? 0),
   regular_price: String(listing.regular_price ?? ""),
   discounted_price: String(listing.discounted_price ?? ""),
+  pickup_date: listing.pickup_date || "",
   pickup_start_time: listing.pickup_start_time?.slice(0, 5) || "",
   pickup_end_time: listing.pickup_end_time?.slice(0, 5) || "",
   location: listing.location || "",
@@ -91,6 +96,7 @@ function RestaurantDashboard() {
   const [actionId, setActionId] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [pricing, setPricing] = useState({});
 
   useEffect(() => {
     let active = true;
@@ -185,6 +191,10 @@ function RestaurantDashboard() {
       setError("Pickup end time must be after pickup start time.");
       return;
     }
+    if (form.pickup_date && form.pickup_date < localBusinessDate()) {
+      setError("Pickup date cannot be earlier than today in Asia/Kolkata.");
+      return;
+    }
 
     const listingData = {
       food_name: form.food_name.trim(),
@@ -193,6 +203,7 @@ function RestaurantDashboard() {
       available_quantity: Number(form.available_quantity),
       regular_price: form.regular_price,
       discounted_price: form.discounted_price,
+      pickup_date: form.pickup_date || null,
       pickup_start_time: form.pickup_start_time,
       pickup_end_time: form.pickup_end_time,
       location: form.location.trim(),
@@ -220,6 +231,11 @@ function RestaurantDashboard() {
   };
 
   const handleListingAction = async (listing, action) => {
+    if (["publish", "resume"].includes(action) && !listing.pickup_date) {
+      await beginEdit(listing.id);
+      setNotice("Add a pickup date before publishing this listing.");
+      return;
+    }
     if (
       action === "remove"
       && !window.confirm(`Remove "${listing.food_name}"? It will be hidden but retained for history.`)
@@ -252,6 +268,58 @@ function RestaurantDashboard() {
         };
         setNotice(messages[action]);
       }
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const requestPricing = async (listing) => {
+    setPricing((current) => ({ ...current, [listing.id]: { loading: true } }));
+    try {
+      const recommendation = await getPricingRecommendation(listing.id);
+      setPricing((current) => ({ ...current, [listing.id]: { recommendation } }));
+    } catch (requestError) {
+      setPricing((current) => ({ ...current, [listing.id]: { error: requestError.message } }));
+    }
+  };
+
+  const applySuggestedPrice = async (listing) => {
+    const recommendation = pricing[listing.id]?.recommendation;
+    if (!canApplyPricingRecommendation(recommendation)) return;
+    if (!window.confirm(`Update the discounted price to ${formatPrice(recommendation.recommended_discounted_price)}?`)) return;
+    setActionId(listing.id);
+    try {
+      const fullListing = await getRestaurantListing(listing.id);
+      const latestRecommendation = await getPricingRecommendation(listing.id);
+      if (!canApplyPricingRecommendation(latestRecommendation)) {
+        setPricing((current) => ({ ...current, [listing.id]: { recommendation: latestRecommendation } }));
+        setError(latestRecommendation.unavailable_reason || "A current advisory price is no longer available.");
+        return;
+      }
+      const suggestedPrice = Number(latestRecommendation.recommended_discounted_price);
+      if (suggestedPrice > Number(fullListing.discounted_price) || suggestedPrice > Number(fullListing.regular_price)) {
+        setError("The listing price changed after this suggestion. Request a fresh recommendation before applying it.");
+        return;
+      }
+      const updatedListing = await updateRestaurantListing(listing.id, {
+        food_name: fullListing.food_name,
+        description: fullListing.description,
+        category: fullListing.category,
+        available_quantity: fullListing.available_quantity,
+        regular_price: fullListing.regular_price,
+        discounted_price: latestRecommendation.recommended_discounted_price,
+        pickup_date: fullListing.pickup_date || null,
+        pickup_start_time: fullListing.pickup_start_time,
+        pickup_end_time: fullListing.pickup_end_time,
+        location: fullListing.location,
+        food_safety_information: fullListing.food_safety_information,
+        image_url: fullListing.image_url,
+      });
+      setListings((current) => current.map((item) => item.id === updatedListing.id ? updatedListing : item));
+      setPricing((current) => ({ ...current, [listing.id]: {} }));
+      setNotice("Suggested price applied. Existing bookings retain their price snapshots.");
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -362,6 +430,10 @@ function RestaurantDashboard() {
         </div>
         <dl className="grid grid-cols-2 gap-3 text-sm">
           <div>
+            <dt className="text-slate-500">Pickup date</dt>
+            <dd className="font-semibold text-slate-800">{formatDateOnly(listing.pickup_date)}</dd>
+          </div>
+          <div>
             <dt className="text-slate-500">Available</dt>
             <dd className="font-semibold text-slate-800">{listing.available_quantity} portions</dd>
           </div>
@@ -376,6 +448,23 @@ function RestaurantDashboard() {
             <dd className="font-semibold text-slate-800">{listing.location}</dd>
           </div>
         </dl>
+        {isPublished(listing) && (
+          <div className="space-y-2 rounded-lg bg-orange-50 p-3 text-sm">
+            <button type="button" onClick={() => requestPricing(listing)} className="font-semibold text-orange-800" disabled={actionId === listing.id}>
+              {pricing[listing.id]?.loading ? "Checking advisory price…" : "Get advisory price suggestion"}
+            </button>
+            {pricing[listing.id]?.error && <p role="alert" className="text-red-700">{pricing[listing.id].error}</p>}
+            {pricing[listing.id]?.recommendation && (
+              <div className="space-y-2" role="status">
+                {canApplyPricingRecommendation(pricing[listing.id].recommendation) ? <>
+                  <p>Current price {formatPrice(pricing[listing.id].recommendation.current_discounted_price)} · Suggested {formatPrice(pricing[listing.id].recommendation.recommended_discounted_price)}</p>
+                  <p className="text-xs text-slate-600">{(pricing[listing.id].recommendation.reasons || []).join(" ") || "Rule based operational guidance; not a performance claim."}</p>
+                  <button type="button" onClick={() => applySuggestedPrice(listing)} className="rounded bg-white px-3 py-1.5 font-semibold text-orange-800 ring-1 ring-orange-200">Apply suggestion…</button>
+                </> : <p>No operational recommendation is available for this listing.</p>}
+              </div>
+            )}
+          </div>
+        )}
         {renderListingActions(listing)}
       </div>
     </article>
@@ -528,6 +617,11 @@ function RestaurantDashboard() {
                     />
                   </label>
                 </div>
+                <label className="space-y-2 text-sm font-medium text-slate-700">
+                  Pickup date (required to publish)
+                  <input name="pickup_date" type="date" min={localBusinessDate()} value={form.pickup_date} onChange={handleFieldChange} className="w-full rounded-lg border border-slate-300 px-3 py-2.5" />
+                  <span className="block text-xs font-normal text-slate-500">Date-only value is interpreted in Asia/Kolkata. Older drafts may have no date; add one before publishing.</span>
+                </label>
                 <label className="space-y-2 text-sm font-medium text-slate-700">
                   Pickup starts *
                   <input

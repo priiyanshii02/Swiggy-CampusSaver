@@ -73,6 +73,13 @@ class RestaurantProfileResponse(ORMResponse):
     created_at: datetime | None
 
 
+class MyRestaurantProfileResponse(BaseModel):
+    restaurant_id: int
+    restaurant_name: str
+    campus_location: str
+    approval_status: Literal["pending", "approved", "rejected", "suspended"]
+
+
 class FoodListingCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

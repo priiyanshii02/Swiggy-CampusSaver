@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import FoodListingCard from "../components/FoodListingCard";
+import StudentRecommendations from "./ai/StudentRecommendations";
 import Navbar from "../components/Navbar";
 import { getStudentCategories, getStudentListings } from "../services/api";
 
@@ -223,6 +224,8 @@ function StudentDashboard() {
             </p>
           )}
         </section>
+
+        <StudentRecommendations embedded />
       </main>
     </div>
   );

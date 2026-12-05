@@ -26,6 +26,7 @@ from app.routers.admin_analytics import router as admin_analytics_router
 from app.routers.reports import router as reports_router
 from app.routers.restaurant_listings import router as restaurant_listings_router
 from app.routers.restaurant_inventory import router as restaurant_inventory_router
+from app.routers.restaurant_profile import router as restaurant_profile_router
 from app.routers.student_bookings import router as student_bookings_router
 from app.routers.student_discovery import router as student_discovery_router
 from app.routers.users import router as users_router
@@ -52,6 +53,7 @@ app.include_router(quotations_router)
 app.include_router(users_router)
 app.include_router(restaurant_listings_router)
 app.include_router(restaurant_inventory_router)
+app.include_router(restaurant_profile_router)
 app.include_router(student_discovery_router)
 app.include_router(student_bookings_router)
 app.include_router(student_orders_router)

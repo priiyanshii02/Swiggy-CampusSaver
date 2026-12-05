@@ -20,6 +20,14 @@ class SurplusModelInfo(BaseModel):
     selected_metrics: dict[str, float | int | None]
     evaluation_scope: str
     target_semantics: str
+    hyperparameters: dict[str, object] | None = None
+    refit_date_range: dict[str, str] | None = None
+    refit_sample_count: int | None = None
+    validation_date_range: dict[str, str] | None = None
+    validation_metrics: dict[str, dict[str, float | int | None]] | None = None
+    validation_sample_count: int | None = None
+    evaluation_protocol: str | None = None
+    artifact_sha256: str | None = None
 
 
 class SurplusForecastDay(BaseModel):

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import Navbar from "../components/Navbar";
+import { formatDateOnly } from "../utils/formatters";
 import { createStudentBooking, getStudentListing } from "../services/api";
 
 const formatPrice = (value) =>
@@ -180,6 +181,10 @@ function FoodDetails() {
               </div>
 
               <dl className="grid gap-5 border-y border-slate-100 py-5 sm:grid-cols-2">
+                <div>
+                  <dt className="text-sm text-slate-500">Pickup date</dt>
+                  <dd className="mt-1 font-semibold text-slate-800">{formatDateOnly(listing.pickup_date)}</dd>
+                </div>
                 <div>
                   <dt className="text-sm text-slate-500">Quantity</dt>
                   <dd className="mt-1 font-semibold text-slate-800">

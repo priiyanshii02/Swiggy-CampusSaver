@@ -1237,3 +1237,44 @@ python -m scripts.evaluate_models --source actual --seed 7
 Reports are written to `evaluation_reports/synthetic/` and `evaluation_reports/actual/` as JSON and Markdown. They are source-separated and ignored by git because actual reports can contain operational aggregate data. Evaluation does not overwrite artifacts. Train artifacts only through the explicit `scripts.train_demand_model` and `scripts.train_surplus_model` commands. See the methodology document for the local authenticated four-role API smoke-test workflow.
 
 The CLI prints elapsed progress for data loading, audits, split/training/validation/test/horizon stages, and report writing. Inference batches restaurants per date and remains recursive between dates. The supplied synthetic evaluation completed in about 8.7 seconds in the local Windows virtual environment; the controlled inference comparison and its limits are recorded in `docs/MODEL_EVALUATION.md`.
+
+## Phase 3, Module 10: Frontend integration
+
+The frontend role pages consume the Phase 3 APIs through the shared bearer-token
+client. Routes, local setup, source labeling, date handling, verification
+commands, and the four-role smoke-test checklist are documented in
+[`../frontend/README.md`](../frontend/README.md). The client does not use
+synthetic forecasts for operational pricing or event matching. Dashboard
+charts preserve null periods as missing observations. Authenticated browser
+verification requires local role accounts and is not inferred from backend
+unit tests or a successful production build.
+
+## Phase 3 local demonstration
+
+See [`docs/PHASE3_DEMO_GUIDE.md`](docs/PHASE3_DEMO_GUIDE.md) for the opt-in
+local-only walkthrough. It creates a separate loopback PostgreSQL database
+named `campussaver_demo_db`, stores generated local credentials only in ignored
+`.env.demo`, seeds clearly labeled demonstration records idempotently, and
+keeps synthetic CSV datasets and artifacts out of PostgreSQL. It includes the
+four-role UI run, API verification, generated report paths, measured synthetic
+metrics, and limitations. Do not use this workflow against the shared or
+operational `campussaver_db`.
+
+From `backend/`, the safe setup is:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.init_demo_environment --allow-local-demo
+.\.venv\Scripts\python.exe -m scripts.seed_demo_data --allow-local-demo
+.\.venv\Scripts\python.exe -m scripts.generate_synthetic_data --rows 1000 --seed 7
+.\.venv\Scripts\python.exe -m scripts.train_demand_model --source synthetic
+.\.venv\Scripts\python.exe -m scripts.train_surplus_model --source synthetic
+.\.venv\Scripts\python.exe -m scripts.evaluate_models --source synthetic --seed 7
+.\.venv\Scripts\python.exe -m scripts.run_demo_api --port 8001
+```
+
+In a second backend terminal, run
+`python -m scripts.verify_phase3 --allow-local-demo --base-url http://127.0.0.1:8001`.
+The generated API report is ignored at `evaluation_reports/demo/`. Generated
+evaluation reports remain separated at `evaluation_reports/synthetic/` and
+`evaluation_reports/actual/`. Only explicit `--source synthetic` training
+commands write synthetic artifact directories; no actual artifact is replaced.
