@@ -21,6 +21,7 @@ from app.routers.surplus import router as surplus_router
 from app.routers.pricing import router as pricing_router
 from app.routers.recommendations import router as recommendations_router
 from app.routers.event_matching import router as event_matching_router
+from app.routers.waste_analytics import router as waste_analytics_router
 from app.routers.reports import router as reports_router
 from app.routers.restaurant_listings import router as restaurant_listings_router
 from app.routers.restaurant_inventory import router as restaurant_inventory_router
@@ -61,6 +62,7 @@ app.include_router(surplus_router)
 app.include_router(pricing_router)
 app.include_router(recommendations_router)
 app.include_router(event_matching_router)
+app.include_router(waste_analytics_router)
 
 
 @app.exception_handler(RequestValidationError)

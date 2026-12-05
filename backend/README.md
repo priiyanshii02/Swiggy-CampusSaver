@@ -821,3 +821,216 @@ counts lack outcome attribution; and the application stores no currency code.
 Module 10 frontend work should add an organizer event-match view showing the
 score, evidence coverage, reasons, unknown evidence, advisory limitations, and
 links to existing quote workflows. No frontend changes are included here.
+
+## Phase 3 Module 7: Food Waste Analytics
+
+The read-only analytics service uses the operational SQLAlchemy database only:
+`food_listings`, `inventory_movements`, `bookings`, and
+`restaurant_profiles`. It does not load CSV fixtures or trained model
+artifacts. Aggregation keeps inventory movements and booking status totals in
+separate queries to avoid join multiplication; no student identifiers or
+booking histories are returned. Results are generated at request time and do
+not mutate listings, bookings, or inventory.
+
+### Date ranges and cohorts
+
+Date filters are inclusive Asia/Kolkata calendar dates. Timestamp filters use
+the equivalent half-open UTC interval `[local start midnight, midnight after
+local end date)`. The default is the latest 30 local calendar dates ending
+today; a range may contain at most 366 dates. Reversed ranges and unsupported
+groupings return 422. `daily`, `weekly` (Monday start), and `monthly` (first day)
+periods are supported. Trend responses include observed periods only; they do
+not fill absent periods with zero because historical database coverage is not
+known.
+
+Metrics use distinct time bases, stated in `data_quality`:
+
+- Listing creation counts use `FoodListing.created_at`.
+- Supply history trends use `InventoryMovement.created_at`.
+- Booking totals and completed booking value use `Booking.booking_date` and
+  the booking's **current** status. Status transition timestamps do not exist,
+  so these are booking creation cohorts reclassified by present status, not
+  historical status snapshots or completion-date trends.
+- Rescue cohorts use listings whose trusted `pickup_date` falls in the
+  selected local date range. Their full recorded inventory movement history
+  and all associated bookings' current statuses are used, regardless of when
+  those movements or bookings were recorded.
+- Undated legacy listings do not enter pickup-date or potential-waste cohorts.
+  Missing pickup-date coverage is reported separately for listings created in
+  the selected range.
+
+### Metric definitions and safeguards
+
+For each pickup-date listing cohort, the earliest recorded
+`initial_stock` movement (lowest movement ID) is the authoritative initial
+stock quantity. Additional supply is the sum of positive manual adjustments;
+negative manual adjustments are reported separately and reduce net adjusted
+supply. Booking reservations and cancellation restorations are excluded from
+supply. Duplicate initial movements count once and are flagged. Missing or
+duplicate initial movements, or a lifetime movement sum that does not equal
+current `available_quantity`, make documented supply incomplete. Incomplete
+cohort supply is `null` and the rescue rate is unavailable. Current
+`available_quantity` is never used as historical supply.
+
+Total booking counts and quantities include every recorded booking created in
+the date range, regardless of its current status. Status breakdowns are
+mutually exclusive and use current states. Active reserved quantity includes
+pending, confirmed, and ready-for-pickup. Completed booking quantity is the
+collected-food proxy; cancelled and no-show bookings are excluded from it.
+Cancelled bookings restore inventory in the existing lifecycle and that
+restoration is not new supply. No-show quantities remain a separate indicator.
+
+Food rescue rate is `current completed quantity for the pickup-date listing
+cohort / (initial stock + positive manual adjustments - negative manual
+adjustments)` when the denominator is complete and positive. The rate is not
+clamped: a value above 100% remains visible and is flagged as a
+reconciliation problem. It is a collected-food proxy and does not prove that
+food otherwise would have been discarded.
+
+Potential-waste metrics are deliberately separate and are only evaluated for
+pickup windows that have expired in Asia/Kolkata:
+
+- `uncollected_available_stock_units`: current unreserved listing stock.
+- `unresolved_expired_reservation_units`: quantities in pending, confirmed,
+  or ready-for-pickup bookings.
+- `expired_no_show_booking_units`: quantities currently marked no-show.
+
+The endpoint does not combine these into a potential-waste total. Completed
+units are excluded. Cancelled bookings are not counted separately because
+their quantity has been restored into available stock by the booking
+lifecycle; this avoids counting the same units twice. Future pickup stock is
+excluded. Undated listings are excluded rather than assigned an inferred
+expiry. Negative manual adjustments are not classified as waste. These
+indicators do not verify physical disposal, food condition, or safety.
+
+Completed booking value and student expenditure use stored `total_amount`;
+average paid unit price uses stored `unit_price` weighted by completed
+quantity. They are booking values, not verified payment settlements or
+restaurant revenue. The schema has no historical regular-price snapshot, so
+verified historical student savings are `null`. No mutable current listing
+price is substituted. Amounts use the app's shared currency convention; there
+is no stored currency code.
+
+Food quantities are the only impact unit. No kilograms, carbon, water, or
+environmental savings are calculated. Platform summaries include every
+currently recorded restaurant profile, including currently suspended or
+unapproved profiles, to preserve historical activity; current approval state
+is included in the restaurant breakdown. Platform rescue rate uses the
+platform numerator and denominator totals, never an unweighted average of
+restaurant rates. Category breakdowns use the listing's current category and
+are therefore not historical category snapshots.
+
+### Endpoints
+
+```text
+GET /ai/analytics/waste/summary?start_date=2026-12-01&end_date=2026-12-05&group_by=daily&limit=50&offset=0
+GET /ai/analytics/waste/restaurants/4?start_date=2026-12-01&end_date=2026-12-05&group_by=weekly
+GET /ai/analytics/waste/trends?start_date=2026-12-01&end_date=2026-12-05&group_by=monthly&restaurant_id=4
+GET /ai/analytics/waste/restaurants/4/trends?start_date=2026-12-01&end_date=2026-12-05&group_by=daily
+```
+
+The platform summary and platform trends require an administrator. Restaurant
+summary and trend endpoints allow the owning restaurant partner or an
+administrator. Other owners receive 404 for restaurant IDs; students and
+event organizers receive 403. Summary `limit`/`offset` paginate the platform
+restaurant breakdown (up to 100 rows); category breakdowns are bounded to the
+same limit. Trend queries may filter by restaurant only for administrators.
+
+Example empty-database platform response shape:
+
+```json
+{
+  "scope": "platform",
+  "restaurant_id": null,
+  "restaurant_name": null,
+  "generated_at": "2026-12-05T16:00:00+05:30",
+  "period": {"start_date": "2026-12-01", "end_date": "2026-12-05", "timezone": "Asia/Kolkata", "group_by": null},
+  "metrics": {
+    "listing_count": 0,
+    "current_remaining_stock_units": 0,
+    "initial_stock_units": 0,
+    "documented_supply_units": 0,
+    "collected_quantity_units": 0,
+    "food_rescue_rate": null,
+    "food_rescue_rate_status": "unavailable_zero_or_negative_supply",
+    "uncollected_available_stock_units": 0,
+    "unresolved_expired_reservation_units": 0,
+    "combined_potential_waste_units": null,
+    "completed_booking_value": "0.00",
+    "verified_historical_student_savings": null,
+    "total_participating_restaurants": 0,
+    "restaurants_with_food_rescue_activity": 0
+  },
+  "data_quality": {
+    "source": "operational PostgreSQL-compatible SQLAlchemy database records",
+    "timezone": "Asia/Kolkata",
+    "completion_timestamp_available": false,
+    "historical_regular_price_snapshot_available": false,
+    "supply_totals_complete": true,
+    "synthetic_data_used": false,
+    "environmental_impact_metrics_available": false
+  },
+  "trends": [],
+  "restaurant_breakdown": [],
+  "category_breakdown": []
+}
+```
+
+A populated restaurant response for the test cohort illustrates the returned
+metric meanings (one expired and one future pickup listing; records shown are
+not production data):
+
+```json
+{
+  "scope": "restaurant",
+  "metrics": {
+    "listing_count": 2,
+    "current_remaining_stock_units": 13,
+    "initial_stock_units": 15,
+    "additional_supply_units": 5,
+    "negative_manual_adjustment_units": 2,
+    "net_adjusted_supply_units": 18,
+    "documented_supply_units": 18,
+    "collected_quantity_units": 2,
+    "food_rescue_rate": 0.111111,
+    "total_booking_count": 4,
+    "active_reserved_quantity_units": 2,
+    "cancelled_booking_count": 1,
+    "no_show_booking_count": 1,
+    "uncollected_available_stock_units": 8,
+    "unresolved_expired_reservation_units": 2,
+    "expired_no_show_booking_units": 1,
+    "combined_potential_waste_units": null,
+    "completed_booking_value": "12.00",
+    "verified_historical_student_savings": null
+  },
+  "data_quality": {
+    "supply_totals_complete": true,
+    "historical_completion_timestamps_available": false,
+    "historical_regular_price_snapshot_available": false,
+    "synthetic_data_used": false
+  }
+}
+```
+
+### Verification and Module 8 integration
+
+Manual verification: call the platform endpoints as an admin and compare
+aggregates with inventory movement and booking records. Try each restaurant
+endpoint as its owner, another partner, an admin, a student, and an event
+organizer. Include an expired listing with remaining stock, a future listing,
+a no-show, a cancellation that restored stock, a legacy undated listing, and a
+listing with missing/duplicate initial movements. Confirm that values are
+reported as separate indicators, incomplete supply yields a null rescue rate,
+and database records are unchanged.
+
+Module 8 should reuse `analytics_dates.py` for date validation and the
+aggregation functions in `waste_analytics_service.py` for inventory, status,
+cohort, and financial evidence. Keep new predictive or reporting layers
+separate from these operational facts, preserve their cohort and data-quality
+labels, and do not replace missing historical values with synthetic records.
+
+Limitations: completion times, status history, payment settlement, regular
+price snapshots, physical disposal, food weights, and environmental conversion
+factors are absent. These metrics describe recorded quantities and current
+states only; they are not a complete historical waste ledger.
