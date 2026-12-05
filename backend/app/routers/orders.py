@@ -78,6 +78,7 @@ def _order_response(
         pickup_location=listing.location,
         pickup_start_time=listing.pickup_start_time,
         pickup_end_time=listing.pickup_end_time,
+        pickup_date=listing.pickup_date,
         student_name=(
             booking.student.full_name if include_student_name else None
         ),

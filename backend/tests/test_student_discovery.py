@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import HTTPException
@@ -146,6 +146,7 @@ class StudentDiscoveryRouteTests(unittest.TestCase):
         pickup_end=time(14, 0),
         status="published",
         created_at=None,
+        pickup_date=None,
     ):
         listing = FoodListing(
             restaurant_id=restaurant.id,
@@ -157,6 +158,7 @@ class StudentDiscoveryRouteTests(unittest.TestCase):
             discounted_price=Decimal(discounted_price),
             pickup_start_time=pickup_start,
             pickup_end_time=pickup_end,
+            pickup_date=pickup_date,
             location=location,
             food_safety_information="Contains no declared allergens",
             status=status,
@@ -349,6 +351,21 @@ class StudentDiscoveryRouteTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as forbidden:
             role_check(self.partner)
         self.assertEqual(forbidden.exception.status_code, 403)
+
+    def test_expired_pickup_dates_and_times_are_not_discoverable(self):
+        expired_date = self._create_listing(self.restaurant, food_name="Past date", pickup_date=date.today() - timedelta(days=1))
+        expired_time = self._create_listing(self.restaurant, food_name="Past time", pickup_date=date.today(),
+            pickup_start=time(0, 1), pickup_end=time(0, 2))
+        future = self._create_listing(self.restaurant, food_name="Future date", pickup_date=date.today() + timedelta(days=1))
+        self.db.commit()
+        visible = self._list(available_only=False)
+        visible_ids = {item.id for item in visible.items}
+        self.assertNotIn(expired_date.id, visible_ids)
+        self.assertNotIn(expired_time.id, visible_ids)
+        self.assertIn(future.id, visible_ids)
+        with self.assertRaises(HTTPException) as hidden:
+            get_student_listing(expired_date.id, current_user=self.student, db=self.db)
+        self.assertEqual(hidden.exception.status_code, 404)
 
 
 if __name__ == "__main__":

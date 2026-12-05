@@ -2,6 +2,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    Date,
     ForeignKey,
     Integer,
     Numeric,
@@ -65,6 +66,7 @@ class FoodListing(Base):
     available_quantity = Column(Integer, nullable=False)
     regular_price = Column(Numeric(10, 2), nullable=False)
     discounted_price = Column(Numeric(10, 2), nullable=False)
+    pickup_date = Column(Date, nullable=True, index=True)
     pickup_start_time = Column(Time, nullable=False)
     pickup_end_time = Column(Time, nullable=False)
     location = Column(String(255), nullable=False, index=True)

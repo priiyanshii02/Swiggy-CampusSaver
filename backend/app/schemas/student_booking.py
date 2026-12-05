@@ -1,4 +1,4 @@
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Literal
 
@@ -29,6 +29,7 @@ class StudentBookingResponse(BaseModel):
     pickup_location: str
     pickup_start_time: time
     pickup_end_time: time
+    pickup_date: date | None = None
 
 
 class StudentOrderResponse(BaseModel):
@@ -54,6 +55,7 @@ class StudentOrderResponse(BaseModel):
     pickup_location: str
     pickup_start_time: time
     pickup_end_time: time
+    pickup_date: date | None = None
     student_name: str | None = None
 
 

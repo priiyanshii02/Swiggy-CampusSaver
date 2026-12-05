@@ -2,7 +2,7 @@ import os
 import tempfile
 import threading
 import unittest
-from datetime import time
+from datetime import date, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -77,7 +77,7 @@ class StudentBookingRouteTests(unittest.TestCase):
         self.db.flush()
         return restaurant
 
-    def _create_listing(self, restaurant, quantity, status="published"):
+    def _create_listing(self, restaurant, quantity, status="published", pickup_date=None, pickup_end=time(14, 0)):
         listing = FoodListing(
             restaurant_id=restaurant.id,
             food_name="Fresh wrap",
@@ -87,7 +87,8 @@ class StudentBookingRouteTests(unittest.TestCase):
             regular_price=Decimal("10.00"),
             discounted_price=Decimal("6.25"),
             pickup_start_time=time(11, 0),
-            pickup_end_time=time(14, 0),
+            pickup_end_time=pickup_end,
+            pickup_date=pickup_date,
             location="North Hall counter",
             food_safety_information="Contains dairy",
             status=status,
@@ -163,6 +164,15 @@ class StudentBookingRouteTests(unittest.TestCase):
             id=self.paused_listing.id
         ).one().available_quantity
         self.assertEqual(stock, 5)
+
+    def test_expired_pickup_listing_cannot_be_booked(self):
+        expired = self._create_listing(self.restaurant, quantity=3, pickup_date=date.today() - timedelta(days=1))
+        self.db.commit()
+        with self.assertRaises(HTTPException) as error:
+            self._make_booking(1, listing_id=expired.id)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertIn("pickup window has expired", error.exception.detail)
+        self.assertEqual(self.db.query(Booking).count(), 0)
 
     def test_cancellation_restores_stock_once_and_is_student_scoped(self):
         booking = self._make_booking(2)
