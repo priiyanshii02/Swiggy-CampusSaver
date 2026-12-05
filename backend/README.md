@@ -307,12 +307,119 @@ frame, not an input, because observed booking times occur during the target
 day. Discount percentage is calculated as context in the surplus frame but is
 not a safe historical model input until price snapshots exist. Calendar values
 are derived in Asia/Kolkata while timestamps remain timezone-aware. Both builders
-return prepared frames for future model development; this module does not train
-models, persist real extracts, or expose AI endpoints.
+return prepared frames for future model development; this module does not
+persist real extracts or train models automatically.
 
 Run the focused ML preparation tests alongside the existing test suite:
 
 ```powershell
 python -m unittest discover -s tests -p "test_ml_*.py" -v
+python -m unittest discover -s tests -p "test_demand_api.py" -v
 python -m unittest discover -s tests -v
 ```
+
+## Phase 3, Module 2: Demand forecasting
+
+Training is an explicit command and never runs during FastAPI startup. From
+`backend`, choose one source:
+
+```powershell
+python -m scripts.train_demand_model --source actual
+python -m scripts.train_demand_model --source synthetic
+```
+
+`actual` uses the live PostgreSQL data through the existing SQLAlchemy session
+and stops with an insufficient-history message when there are not enough
+observations. It never substitutes generated data. `synthetic` uses only the
+clearly labelled CSV under `datasets/synthetic/`, generating a fixed-seed
+example file when needed. Synthetic artifacts are demonstration-only and are
+stored separately from actual artifacts under `ml_artifacts/demand/{source}/`.
+All generated datasets and trained artifacts are ignored by Git.
+
+The training target is daily restaurant-level sum of recorded booking
+quantities. Bookings count toward the target even if subsequently cancelled or
+marked no-show. Those outcomes are not features. This target measures observed
+bookings, not unconstrained customer demand: stockouts can suppress recorded
+bookings. A date with no booking is omitted because this schema cannot prove
+that restaurant listings were active and exposed on that date.
+
+Calendar features use Asia/Kolkata. Lag 1, lag 7, and the rolling mean use the
+seven most recent prior observed restaurant-days; absent calendar dates are
+never filled with zero. Evaluation and forecasting are walk-forward: held-out
+actual targets are never fed into later held-out lag features. Future recursive
+steps use prior predictions. The historical weekday mean baseline is compared
+with a seeded Random Forest. The saved model is selected by held-out MAE, with
+the baseline winning ties. MAE and RMSE are reported; R² is `null` when the
+held-out values make it undefined. Evaluation scores only held-out days with
+recorded bookings, which limits interpretation. Synthetic metrics are not
+evidence of real-world accuracy.
+
+Artifacts include model type, source, training time, date ranges, sample
+counts, feature names, model version, and comparison metrics. Loaders use only
+fixed, source-specific artifact paths; API callers cannot provide model paths.
+
+### Forecast API
+
+Both endpoints require a bearer token. Restaurant partners can query only the
+restaurant profile they own; admins can query an existing restaurant. Students
+and event organizers receive 403. `source` defaults to `actual`; requesting
+`source=synthetic` explicitly opts into a demonstration forecast.
+
+```text
+GET /ai/demand/forecast?restaurant_id=12&start_date=YYYY-MM-DD&horizon=7&source=actual
+GET /ai/demand/model-info?restaurant_id=12&source=actual
+```
+
+PowerShell request example (replace the token with a locally obtained bearer
+token):
+
+```powershell
+$headers = @{ Authorization = "Bearer <access-token>" }
+Invoke-RestMethod -Headers $headers -Uri "http://localhost:8000/ai/demand/forecast?restaurant_id=12&start_date=YYYY-MM-DD&horizon=7&source=actual"
+```
+
+The horizon is 1–30 days and the start date must be today or later in the
+campus timezone. For example, the forecast response has this shape (values are
+illustrative placeholders, not measured performance):
+
+```json
+{
+  "restaurant_id": 12,
+  "start_date": "YYYY-MM-DD",
+  "horizon": 7,
+  "dataset_source": "actual",
+  "demonstration_only": false,
+  "advisory_note": "Advisory estimate of observed booking quantities; not unconstrained customer demand.",
+  "model": { "model_version": "demand-forecast-v1", "model_type": "historical_mean", "dataset_source": "actual" },
+  "forecasts": [{ "date": "YYYY-MM-DD", "predicted_booked_quantity": 0.0 }]
+}
+```
+
+Model info returns train/test date ranges and sample counts, input feature
+names, selected model, and MAE/RMSE/R² comparison for both models. Missing
+artifacts return 503; insufficient restaurant history returns 409; an unknown
+restaurant returns 404; invalid dates and horizons return 422. Forecasts are
+advisory and do not reserve stock or modify bookings.
+
+The model-info response has this shape; metric placeholders are computed from
+the selected artifact at training time:
+
+```json
+{
+  "model_version": "demand-forecast-v1",
+  "model_type": "historical_mean",
+  "dataset_source": "actual",
+  "demonstration_only": false,
+  "comparison_metrics": {
+    "historical_mean": { "mae": "<computed>", "rmse": "<computed>", "r2": "<computed or null>" },
+    "random_forest": { "mae": "<computed>", "rmse": "<computed>", "r2": "<computed or null>" }
+  }
+}
+```
+
+Troubleshooting: run `python -m scripts.check_dataset` to inspect actual source
+counts. If actual training reports insufficient history, collect more real
+bookings and rerun the actual command; do not treat synthetic output as an
+actual model. If an API reports no model, explicitly train the selected source
+first. For demo requests, also keep the generated synthetic CSV in
+`datasets/synthetic/`.

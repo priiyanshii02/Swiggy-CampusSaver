@@ -51,7 +51,7 @@ def prepare_demand_dataset(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
     listings = data["food_listings"][["listing_id", "category", "restaurant_id"]].drop_duplicates("listing_id")
     restaurants = data["restaurants"][["restaurant_id", "campus_location"]].drop_duplicates("restaurant_id")
     daily = daily.merge(listings, on="listing_id", how="left").merge(restaurants, on="restaurant_id", how="left")
-    return daily[["listing_id", "local_date", "day_of_week", "month", "booking_hour", "is_weekend", "daily_booked_quantity"]]
+    return daily[["listing_id", "restaurant_id", "local_date", "day_of_week", "month", "booking_hour", "is_weekend", "daily_booked_quantity"]]
 
 
 def prepare_surplus_dataset(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
