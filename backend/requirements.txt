@@ -42,3 +42,4 @@ tzdata==2026.6
 uvicorn==0.54.0
 pytest==9.2.0
 httpx2==2.14.0
+slowapi==0.1.10

@@ -2,6 +2,9 @@
 import logging
 
 from fastapi import FastAPI
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from app.core.rate_limit import limiter
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
@@ -38,7 +41,8 @@ app = FastAPI(
     description="Smart Food Rescue & Campus Feast Network",
     version="1.0.0",
 )
-
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
