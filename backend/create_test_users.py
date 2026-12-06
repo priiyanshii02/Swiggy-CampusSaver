@@ -1,4 +1,4 @@
-
+from getpass import getpass
 from app.database.connection import SessionLocal
 from app.models.user import User
 from app.core.security import hash_password
@@ -19,7 +19,7 @@ test_users = [
     }
 ]
 
-TEST_PASSWORD = "Test@12345"
+TEST_PASSWORD = getpass("Enter password for test accounts: ")
 
 try:
     for user_data in test_users:
