@@ -69,7 +69,14 @@ function Register() {
             <input id="confirmPassword" name="confirmPassword" type="password" value={form.confirmPassword} onChange={update} autoComplete="new-password" required className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-orange-500 focus:outline-none" />
           </label>
           {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-          {success && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">{success}</p>}
+          {success && (
+            <div role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800 flex flex-wrap items-center justify-between gap-2">
+              <span>{success}</span>
+              <Link to="/login" className="font-bold underline hover:text-green-900">
+                Continue to Login →
+              </Link>
+            </div>
+          )}
           <button type="submit" disabled={loading} className="w-full rounded-lg bg-orange-600 py-3 font-semibold text-white hover:bg-orange-700 disabled:cursor-wait disabled:opacity-60">
             {loading ? "Creating account…" : "Register as a student"}
           </button>

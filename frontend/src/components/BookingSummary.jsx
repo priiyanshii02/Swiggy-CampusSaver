@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 const formatPrice = (value) => {
   if (value === null || value === undefined) return "Unavailable";
   return new Intl.NumberFormat("en-IN", {
@@ -10,12 +12,16 @@ const formatPrice = (value) => {
 const formatTime = (value) => value?.slice(0, 5) || "Not specified";
 
 function BookingSummary({ booking }) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const showImage = Boolean(booking.image_url) && !imageFailed;
+
   return (
     <article className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
-      {booking.image_url ? (
+      {showImage ? (
         <img
           src={booking.image_url}
           alt={booking.food_name}
+          onError={() => setImageFailed(true)}
           className="h-52 w-full object-cover"
         />
       ) : (

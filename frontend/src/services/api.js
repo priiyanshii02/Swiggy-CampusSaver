@@ -1,4 +1,5 @@
 import { studentRegistrationPayload } from "../utils/registrationValidation";
+import { clearSession } from "../utils/authSession";
 
 const API_BASE_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:8000"
@@ -65,7 +66,21 @@ const request = async (url, options = {}, authenticated = true) => {
     : null;
 
   if (!response.ok) {
-    const error = new Error(getErrorMessage(payload, `Request failed (${response.status}). Please try again.`));
+    if (response.status === 401 && authenticated) {
+      clearSession();
+      if (
+        typeof window !== "undefined" &&
+        window.location &&
+        !["/login", "/register"].includes(window.location.pathname)
+      ) {
+        window.location.assign("/login?expired=1");
+      }
+    }
+    const fallback =
+      response.status === 401 && authenticated
+        ? "Your session expired. Please log in again."
+        : `Request failed (${response.status}). Please try again.`;
+    const error = new Error(getErrorMessage(payload, fallback));
     error.status = response.status;
     error.kind = response.status === 401 ? "authentication"
       : response.status === 403 ? "authorization"

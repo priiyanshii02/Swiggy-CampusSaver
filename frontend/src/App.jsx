@@ -1,5 +1,5 @@
 
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Navigate, Routes, Route } from "react-router-dom";
 
 import Login from "./pages/Login";
 import Register from "./pages/Register";
@@ -35,31 +35,12 @@ import ForecastPage from "./pages/ai/ForecastPage";
 import RestaurantWasteAnalytics from "./pages/ai/RestaurantWasteAnalytics";
 
 import ProtectedRoute from "./components/ProtectedRoute";
-import { Link } from "react-router-dom";
-
-function Home() {
-  return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-orange-50 px-4 text-center">
-      <div className="w-full max-w-2xl rounded-3xl bg-white px-6 py-12 shadow-lg sm:px-12 sm:py-16">
-        <p className="text-sm font-bold uppercase tracking-widest text-orange-600">Swiggy CampusSaver</p>
-        <h1 className="mt-3 text-4xl font-extrabold text-slate-900 sm:text-5xl">Good food, less waste.</h1>
-        <p className="mx-auto mt-4 max-w-xl text-base leading-7 text-slate-600 sm:text-lg">
-          Smart food rescue and campus meals, bringing students and local restaurants together.
-        </p>
-        <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
-          <Link to="/login" className="rounded-xl bg-orange-600 px-7 py-3 font-semibold text-white shadow-sm hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2">Login</Link>
-          <Link to="/register" className="rounded-xl border border-orange-200 px-7 py-3 font-semibold text-orange-700 hover:bg-orange-50 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2">Register</Link>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<Login />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
 
@@ -271,6 +252,8 @@ function App() {
             </ProtectedRoute>
           }
         />
+
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   );

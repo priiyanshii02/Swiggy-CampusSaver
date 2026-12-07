@@ -1,21 +1,52 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
-import FoodListingCard from "../components/FoodListingCard";
-import StudentRecommendations from "./ai/StudentRecommendations";
-import Navbar from "../components/Navbar";
-import { getStudentCategories, getStudentListings } from "../services/api";
+import StudentDashboardView from "../components/StudentDashboard";
+import {
+  getStudentCategories,
+  getStudentListings,
+  getStudentOrders,
+} from "../services/api";
+import { formatDateOnly } from "../utils/formatters";
 
-const getStudentName = () => {
-  try {
-    const user = JSON.parse(localStorage.getItem("user") || "null");
-    return user?.full_name?.trim().split(/\s+/)[0] || "Student";
-  } catch {
-    return "Student";
-  }
+const CATEGORY_META = {
+  meals: { name: "Meals", emoji: "🍛" },
+  snacks: { name: "Snacks", emoji: "🥟" },
+  beverages: { name: "Beverages", emoji: "🥤" },
+  desserts: { name: "Desserts", emoji: "🍰" },
+  bakery: { name: "Bakery", emoji: "🥐" },
+  produce: { name: "Produce", emoji: "🍎" },
+  other: { name: "Other", emoji: "🍱" },
 };
 
+const formatPickupWindow = (item) => {
+  if (!item?.pickup_start_time || !item?.pickup_end_time) {
+    return "Check pickup time";
+  }
+  const timeRange = `${String(item.pickup_start_time).slice(0, 5)}–${String(item.pickup_end_time).slice(0, 5)}`;
+  if (item.pickup_date) {
+    return `${formatDateOnly(item.pickup_date)} · ${timeRange}`;
+  }
+  return timeRange;
+};
+
+const mapListingToMeal = (listing) => ({
+  ...listing,
+  id: listing.id,
+  name: listing.food_name,
+  image_url: listing.image_url,
+  category: listing.category,
+  restaurant_name: listing.restaurant_name,
+  campus_location: listing.campus_location || listing.location,
+  discounted_price: listing.discounted_price,
+  original_price: listing.regular_price,
+  pickup_window: formatPickupWindow(listing),
+  available_quantity: listing.available_quantity,
+  is_available: listing.availability_status === "available",
+});
+
 function StudentDashboard() {
+  const navigate = useNavigate();
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -23,31 +54,116 @@ function StudentDashboard() {
 
   useEffect(() => {
     const controller = new AbortController();
+
     Promise.all([
       getStudentListings(
-        { page: 1, page_size: 4, sort_by: "newest", available_only: true },
+        { page: 1, page_size: 48, sort_by: "discount_desc", available_only: true },
         controller.signal,
       ),
       getStudentListings(
-        { page: 1, page_size: 4, sort_by: "discount_desc", available_only: true },
+        { page: 1, page_size: 48, sort_by: "newest", available_only: true },
         controller.signal,
       ),
       getStudentListings(
-        { category: "meals", page: 1, page_size: 1, available_only: true },
+        { page: 1, page_size: 48, available_only: false },
         controller.signal,
-      ),
+      ).catch(() => ({ items: [] })),
       getStudentCategories(controller.signal),
+      getStudentOrders({ page: 1, page_size: 100 }, controller.signal).catch(() => []),
     ])
-      .then(([recent, offers, meals, categoryResponse]) => {
+      .then(([offersRes, recentRes, allListingsRes, categoryRes, ordersRes]) => {
+        const hotDeals = (offersRes?.items || []).map(mapListingToMeal);
+        const recentMeals = (recentRes?.items || []).map(mapListingToMeal);
+
+        const seen = new Set();
+        const combined = [];
+        for (const item of [...hotDeals, ...recentMeals]) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            combined.push(item);
+          }
+        }
+
+        const campuses = Array.from(
+          new Set(
+            combined
+              .map((m) => m.campus_location)
+              .filter((loc) => typeof loc === "string" && loc.trim().length > 0),
+          ),
+        ).sort();
+
+        const apiCategories = (categoryRes?.categories || []).map((key) => ({
+          id: key,
+          name: CATEGORY_META[key]?.name || key,
+          emoji: CATEGORY_META[key]?.emoji || "🍽️",
+        }));
+
+        const orderList = Array.isArray(ordersRes)
+          ? ordersRes
+          : ordersRes?.items || [];
+
+        const listingById = new Map(
+          (allListingsRes?.items || [])
+            .map(mapListingToMeal)
+            .concat(combined)
+            .map((m) => [m.id, m]),
+        );
+
+        const nonCancelledOrders = orderList.filter(
+          (order) => order.status !== "cancelled" && order.status !== "no_show",
+        );
+
+        const totalSavings = nonCancelledOrders.reduce((sum, order) => {
+          const matched = listingById.get(order.listing_id);
+          const qty = Math.max(Number(order.quantity) || 1, 1);
+          const unitPrice = Number(
+            order.unit_price ?? Number(order.total_amount || 0) / qty,
+          );
+          const regular = Number(matched?.regular_price ?? unitPrice);
+          const savedPerUnit = Math.max(0, regular - unitPrice);
+          return sum + savedPerUnit * qty;
+        }, 0);
+
+        const activeOrders = orderList.filter((order) =>
+          ["pending", "confirmed", "ready_for_pickup"].includes(order.status),
+        );
+        const activeOrder = activeOrders[0] || null;
+        const upcomingPickup = activeOrder
+          ? {
+              id: activeOrder.id,
+              name: activeOrder.food_name,
+              status: activeOrder.status,
+              image_url:
+                activeOrder.image_url ||
+                listingById.get(activeOrder.listing_id)?.image_url ||
+                "",
+              pickup_window: formatPickupWindow(activeOrder),
+            }
+          : null;
+
         setDashboard({
-          recent,
-          offers,
-          meals,
-          categories: categoryResponse.categories,
+          meals: combined,
+          hotDeals,
+          recentMeals,
+          campuses,
+          activeOrders,
+          categories: apiCategories.length ? apiCategories : undefined,
+          stats: {
+            totalSavings: Math.round(totalSavings),
+            completedOrders: nonCancelledOrders.length,
+            availableMeals: combined.reduce(
+              (sum, item) => sum + (Number(item.available_quantity) || 0),
+              0,
+            ),
+            activeOffers: recentRes?.total ?? combined.length,
+          },
+          upcomingPickup,
         });
       })
       .catch((requestError) => {
-        if (requestError.name !== "AbortError") setError(requestError.message);
+        if (requestError.name !== "AbortError") {
+          setError(requestError.message);
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -56,178 +172,54 @@ function StudentDashboard() {
     return () => controller.abort();
   }, [reloadKey]);
 
+  const handleNavigate = (key) => {
+    const routeMap = {
+      home: "/student-dashboard",
+      surplus: "/student-discovery",
+      recommended: "/student-recommendations",
+      orders: "/student-orders",
+      bookings: "/student-bookings",
+    };
+    navigate(routeMap[key] || "/student-discovery");
+  };
+
   return (
-    <div className="min-h-screen bg-orange-50">
-      <Navbar />
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <section className="rounded-3xl bg-gradient-to-r from-orange-600 to-amber-500 px-6 py-9 text-white shadow-sm sm:px-10">
-          <p className="text-sm font-semibold uppercase tracking-wide text-orange-100">
-            Student food discovery
-          </p>
-          <h1 className="mt-2 text-3xl font-bold sm:text-4xl">
-            Welcome, {getStudentName()}!
-          </h1>
-          <p className="mt-3 max-w-2xl text-orange-50">
-            Discover fresh surplus meals, save on campus favourites, and help
-            reduce food waste.
-          </p>
-          <Link
-            to="/student-discovery"
-            className="mt-6 inline-flex rounded-xl bg-white px-5 py-3 font-semibold text-orange-700 shadow-sm hover:bg-orange-50"
-          >
-            Explore available food
-          </Link>
-        </section>
-
-        {error && (
-          <div
-            role="alert"
-            className="mt-6 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 sm:flex-row sm:items-center sm:justify-between"
-          >
-            <span>{error}</span>
-            <button
-              type="button"
-              onClick={() => {
-                setError("");
-                setLoading(true);
-                setReloadKey((current) => current + 1);
-              }}
-              className="self-start font-semibold underline sm:self-auto"
-            >
-              Try again
-            </button>
-          </div>
-        )}
-
-        <section
-          aria-label="Food discovery summary"
-          className="mt-7 grid gap-4 sm:grid-cols-3"
-        >
-          <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-            <p className="text-sm font-medium text-slate-500">Available meals</p>
-            <p className="mt-2 text-3xl font-bold text-orange-600">
-              {loading ? "—" : dashboard?.meals.total ?? 0}
-            </p>
-          </article>
-          <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-            <p className="text-sm font-medium text-slate-500">Food categories</p>
-            <p className="mt-2 text-3xl font-bold text-slate-900">
-              {loading ? "—" : dashboard?.categories.length ?? 0}
-            </p>
-          </article>
-          <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-            <p className="text-sm font-medium text-slate-500">
-              Current food offers
-            </p>
-            <p className="mt-2 text-3xl font-bold text-slate-900">
-              {loading ? "—" : dashboard?.recent.total ?? 0}
-            </p>
-          </article>
-        </section>
-
-        <section className="mt-9">
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="text-2xl font-bold text-slate-900">
-                Browse by category
-              </h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Categories with currently available food.
-              </p>
-            </div>
-            <Link
-              to="/student-discovery"
-              className="text-sm font-semibold text-orange-700 hover:text-orange-800"
-            >
-              View all food →
-            </Link>
-          </div>
-          {loading ? (
-            <p className="rounded-xl bg-white p-5 text-sm text-slate-500" role="status">
-              Loading food categories...
-            </p>
-          ) : dashboard?.categories.length ? (
-            <div className="flex flex-wrap gap-3">
-              {dashboard.categories.map((category) => (
-                <Link
-                  key={category}
-                  to={`/student-discovery?category=${encodeURIComponent(category)}`}
-                  className="rounded-full bg-white px-4 py-2 text-sm font-semibold capitalize text-slate-700 shadow-sm ring-1 ring-slate-200 hover:text-orange-700"
-                >
-                  {category}
-                </Link>
-              ))}
-            </div>
-          ) : (
-            <p className="rounded-xl bg-white p-5 text-sm text-slate-600">
-              Food categories will appear here when listings are available.
-            </p>
-          )}
-        </section>
-
-        <section className="mt-10">
-          <div className="mb-4">
-            <h2 className="text-2xl font-bold text-slate-900">
-              Recently added
-            </h2>
-            <p className="mt-1 text-sm text-slate-600">
-              The latest published food listings around campus.
-            </p>
-          </div>
-          {loading ? (
-            <p className="rounded-xl bg-white p-5 text-sm text-slate-500" role="status">
-              Loading recent food...
-            </p>
-          ) : dashboard?.recent.items.length ? (
-            <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
-              {dashboard.recent.items.map((listing) => (
-                <FoodListingCard key={listing.id} listing={listing} />
-              ))}
-            </div>
-          ) : (
-            <p className="rounded-xl bg-white p-6 text-slate-600">
-              No food listings are available right now. Please check back soon.
-            </p>
-          )}
-        </section>
-
-        <section className="mt-10 pb-8">
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="text-2xl font-bold text-slate-900">
-                Best discounts
-              </h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Available listings ranked by percentage saved.
-              </p>
-            </div>
-            <Link
-              to="/student-discovery?sort_by=discount_desc"
-              className="text-sm font-semibold text-orange-700 hover:text-orange-800"
-            >
-              Explore offers →
-            </Link>
-          </div>
-          {loading ? (
-            <p className="rounded-xl bg-white p-5 text-sm text-slate-500" role="status">
-              Loading offers...
-            </p>
-          ) : dashboard?.offers.items.length ? (
-            <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
-              {dashboard.offers.items.map((listing) => (
-                <FoodListingCard key={listing.id} listing={listing} />
-              ))}
-            </div>
-          ) : (
-            <p className="rounded-xl bg-white p-6 text-slate-600">
-              No discounted food listings are available right now.
-            </p>
-          )}
-        </section>
-
-        <StudentRecommendations embedded />
-      </main>
-    </div>
+    <StudentDashboardView
+      meals={dashboard?.meals || []}
+      hotDeals={dashboard?.hotDeals}
+      recentMeals={dashboard?.recentMeals}
+      categories={dashboard?.categories}
+      campuses={dashboard?.campuses || []}
+      activeOrders={dashboard?.activeOrders || []}
+      stats={dashboard?.stats || {}}
+      upcomingPickup={dashboard?.upcomingPickup}
+      onBookMeal={(meal) => navigate(`/student-listings/${meal.id}`)}
+      onNavigate={handleNavigate}
+      onViewOrders={() => navigate("/student-orders")}
+      onOpenOrder={(orderId) => navigate(`/student-orders/${orderId}`)}
+      onSearch={(query) =>
+        navigate(
+          query.trim()
+            ? `/student-discovery?q=${encodeURIComponent(query.trim())}`
+            : "/student-discovery",
+        )
+      }
+      onViewAllMeals={(campus) =>
+        navigate(
+          campus
+            ? `/student-discovery?location=${encodeURIComponent(campus)}`
+            : "/student-discovery",
+        )
+      }
+      activeNav="home"
+      loading={loading}
+      error={error}
+      onRetry={() => {
+        setError("");
+        setLoading(true);
+        setReloadKey((current) => current + 1);
+      }}
+    />
   );
 }
 

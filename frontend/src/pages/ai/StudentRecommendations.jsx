@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import Navbar from "../../components/Navbar";
+import StudentShell from "../../components/StudentShell";
 import { EmptyState, ErrorState, LoadingState, SectionHeading } from "../../components/ai/States";
 import { formatDateOnly, formatMoney } from "../../utils/formatters";
 import { recommendationScoreLabel } from "../../utils/aiPresentation";
@@ -31,7 +31,7 @@ function StudentRecommendations({ embedded = false }) {
   const loading = currentRequest === null;
 
   const set = (key, value) => setFilters((current) => ({ ...current, [key]: value, offset: 0 }));
-  const content = <section className={embedded ? "mt-10" : "mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8"}>
+  const content = <section className={embedded ? "mt-10" : "mx-auto max-w-7xl py-2"}>
     <SectionHeading eyebrow="Student discovery" title="Recommended for you">
       {!embedded && <Link to="/student-discovery" className="rounded-lg border border-orange-200 px-4 py-2 text-sm font-semibold text-orange-700">Explore all meals</Link>}
     </SectionHeading>
@@ -58,7 +58,7 @@ function StudentRecommendations({ embedded = false }) {
       </div></article>)}</div>}
     {!loading && result && <div className="mt-5 flex items-center justify-between"><span className="text-sm text-slate-600">{result.total_ranked} ranked · {result.returned} shown</span><div className="flex gap-2"><button type="button" disabled={filters.offset <= 0 || loading} onClick={() => setFilters((current) => ({ ...current, offset: Math.max(0, current.offset - current.limit) }))} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-40">Previous</button><button type="button" disabled={filters.offset + filters.limit >= result.total_ranked || loading} onClick={() => setFilters((current) => ({ ...current, offset: current.offset + current.limit }))} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-40">Next</button></div></div>}
   </section>;
-  return embedded ? content : <div className="min-h-screen bg-orange-50"><Navbar />{content}</div>;
+  return embedded ? content : <StudentShell activeNav="recommended">{content}</StudentShell>;
 }
 
 export default StudentRecommendations;

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import BookingSummary from "../components/BookingSummary";
-import Navbar from "../components/Navbar";
+import StudentShell from "../components/StudentShell";
 import { getStudentBookings } from "../services/api";
 
 function MyBookings() {
@@ -21,9 +21,8 @@ function MyBookings() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-orange-50">
-      <Navbar />
-      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+    <StudentShell activeNav="bookings">
+      <main className="mx-auto max-w-5xl px-2 py-4 sm:px-4">
         <Link
           to="/student-dashboard"
           className="text-sm font-semibold text-orange-700 hover:text-orange-800"
@@ -82,7 +81,7 @@ function MyBookings() {
           </div>
         )}
       </main>
-    </div>
+    </StudentShell>
   );
 }
 

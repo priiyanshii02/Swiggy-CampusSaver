@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import Navbar from "../components/Navbar";
+import StudentShell from "../components/StudentShell";
 import OrderCard from "../components/OrderCard";
 import { getStudentOrders } from "../services/api";
 
@@ -52,9 +52,8 @@ function MyOrders() {
   }, [statusFilter, reloadKey]);
 
   return (
-    <div className="min-h-screen bg-orange-50">
-      <Navbar />
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+    <StudentShell activeNav="orders">
+      <main className="mx-auto max-w-6xl px-2 py-4 sm:px-4">
         <Link
           to="/student-dashboard"
           className="text-sm font-semibold text-orange-700 hover:text-orange-800"
@@ -129,7 +128,7 @@ function MyOrders() {
           </div>
         )}
       </main>
-    </div>
+    </StudentShell>
   );
 }
 

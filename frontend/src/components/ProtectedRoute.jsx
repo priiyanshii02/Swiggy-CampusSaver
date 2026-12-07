@@ -1,6 +1,6 @@
-
 import { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import { clearSession, hasValidSession } from "../utils/authSession";
 
 function ProtectedRoute({ children, allowedRoles }) {
   const location = useLocation();
@@ -11,28 +11,17 @@ function ProtectedRoute({ children, allowedRoles }) {
 
   useEffect(() => {
     const checkAuth = () => {
-      const token = localStorage.getItem("access_token");
-
-      let user = null;
-
-      try {
-        user = JSON.parse(localStorage.getItem("user") || "null");
-      } catch {
-        user = null;
+      const roles = roleKey.split("|").filter(Boolean);
+      const valid = hasValidSession(roles);
+      if (!valid && localStorage.getItem("access_token") && !hasValidSession()) {
+        clearSession();
       }
-
-      const valid = Boolean(
-        token && user && roleKey.split("|").includes(user.role)
-      );
-
       setIsAuthenticated(valid);
       setChecked(true);
     };
 
     checkAuth();
-
     window.addEventListener("pageshow", checkAuth);
-
     return () => {
       window.removeEventListener("pageshow", checkAuth);
     };
@@ -41,7 +30,13 @@ function ProtectedRoute({ children, allowedRoles }) {
   if (!checked) return null;
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: `${location.pathname}${location.search}` }}
+      />
+    );
   }
 
   return children;

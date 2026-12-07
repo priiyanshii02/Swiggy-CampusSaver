@@ -1,27 +1,27 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import FoodFilters from "../components/FoodFilters";
 import FoodListingCard from "../components/FoodListingCard";
 import FoodSearch from "../components/FoodSearch";
-import Navbar from "../components/Navbar";
+import StudentShell from "../components/StudentShell";
 import { getStudentCategories, getStudentListings } from "../services/api";
 
 const pageSize = 9;
 
-const initialFilters = () => {
-  const searchParams = new URLSearchParams(window.location.search);
+const initialFilters = (searchQueryKey = "") => {
+  const searchParams = new URLSearchParams(searchQueryKey || window.location.search);
   const requestedSort = searchParams.get("sort_by");
   const sortBy = ["price_asc", "price_desc", "newest", "discount_desc"]
     .includes(requestedSort)
     ? requestedSort
     : "newest";
   return {
-    q: "",
+    q: searchParams.get("q") || "",
     category: searchParams.get("category") || "",
     min_price: "",
     max_price: "",
-    location: "",
+    location: searchParams.get("location") || "",
     restaurant: "",
     pickup_time: "",
     available_only: true,
@@ -30,8 +30,14 @@ const initialFilters = () => {
 };
 
 function FoodDiscovery() {
-  const [filters, setFilters] = useState(initialFilters);
-  const [appliedFilters, setAppliedFilters] = useState(initialFilters);
+  const [searchParams] = useSearchParams();
+  const searchQueryKey = searchParams.toString();
+  return <FoodDiscoveryContent key={searchQueryKey} searchQueryKey={searchQueryKey} />;
+}
+
+function FoodDiscoveryContent({ searchQueryKey }) {
+  const [filters, setFilters] = useState(() => initialFilters(searchQueryKey));
+  const [appliedFilters, setAppliedFilters] = useState(() => initialFilters(searchQueryKey));
   const [categories, setCategories] = useState([]);
   const [categoryError, setCategoryError] = useState("");
   const [listingResponse, setListingResponse] = useState(null);
@@ -111,10 +117,29 @@ function FoodDiscovery() {
     setPage(1);
   };
 
+  const campuses = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (results?.items || [])
+            .map((item) => item.campus_location || item.location)
+            .filter((loc) => typeof loc === "string" && loc.trim().length > 0),
+        ),
+      ).sort(),
+    [results],
+  );
+
   return (
-    <div className="min-h-screen bg-orange-50">
-      <Navbar />
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    <StudentShell
+      activeNav="surplus"
+      campuses={campuses}
+      selectedCampus={filters.location || "all"}
+      onCampusChange={(campus) => updateFilter("location", campus === "all" ? "" : campus)}
+      searchValue={filters.q}
+      onSearchChange={(value) => updateFilter("q", value)}
+      onSearchSubmit={(value) => updateFilter("q", value)}
+    >
+      <main className="mx-auto max-w-7xl py-2">
         <header className="mb-7">
           <Link
             to="/student-dashboard"
@@ -237,7 +262,7 @@ function FoodDiscovery() {
           </>
         )}
       </main>
-    </div>
+    </StudentShell>
   );
 }
 
